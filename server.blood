@@ -1,0 +1,125 @@
+namespace gothic.server
+
+pub struct ServerOptions {
+    pub port: u16
+    pub title: str
+    pub app_path: str
+    pub runtime_path: str
+    pub asset_dir: str
+}
+
+fn status_text(status: u16) -> str {
+    if status == 200u16 {
+        "OK"
+    } else if status == 404u16 {
+        "Not Found"
+    } else {
+        "Bad Request"
+    }
+}
+
+fn send_response(fd: std.os.Fd, status: u16, content_type: str, body: [u8]) needs { std.os.Libc } {
+    let header = "HTTP/1.1 ${status} ${status_text(status)}\r\nContent-Type: ${content_type}\r\nContent-Length: ${body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    let bytes = std.bytes.of_str(header)
+    bytes.push_bytes(body)
+    std.os.send_all(fd, bytes.view_of()) ?? ()
+}
+
+fn send_text(fd: std.os.Fd, status: u16, content_type: str, body: str) needs { std.os.Libc } {
+    let bytes = std.bytes.of_str(body)
+    send_response(fd, status, content_type, bytes.view_of())
+}
+
+fn safe_asset_name(name: str) -> bool {
+    if name.len() == 0 || name.contains("..") || name.contains("/") || name.contains("\\") {
+        return false
+    }
+    for c in name.chars() {
+        let ok = (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32) || c == 46u32 || c == 95u32 || c == 45u32
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+fn json_for_script(value: str) -> str {
+    value.replace("</", "<\\/").replace("<", "\\u003c")
+}
+
+fn page<Model, Msg>(options: ServerOptions, model: Model, state_json: str, view: (Model) -> gothic.html.View<Msg>) -> str {
+    let body = gothic.html.render(view(model))
+    let state = json_for_script(state_json)
+    let script = "<script type=\"module\">import { start } from \"${options.app_path}\"; start(document.getElementById(\"app\"), ${state});</script>"
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>${options.title}</title><style>body{font-family:ui-sans-serif,system-ui,sans-serif;max-width:42rem;margin:3rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;cursor:pointer}input{font:inherit;padding:.35rem .5rem}main.counter p{font-size:2rem}.composer{display:flex;gap:.5rem}.todo .items{padding:0}.todo li{display:flex;gap:.75rem;align-items:center;list-style:none;padding:.4rem 0}.todo .state{color:#666;font-size:.85rem}</style></head><body><div id=\"app\">${body}</div>${script}</body></html>"
+}
+
+fn handle<Model, Msg>(
+    fd: std.os.Fd,
+    options: ServerOptions,
+    model: Model,
+    state_json: str,
+    view: (Model) -> gothic.html.View<Msg>,
+) needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError } {
+    let buf = [0u8; 16384]
+    let n = std.os.recv(fd, mut buf) ?? 0u64
+    if n == 0 {
+        return
+    }
+    let req = std.text.from_utf8_slice(buf[0..n]) ?? ""
+    let line_end = req.find("\r\n") ?? req.len()
+    let line = req[0..line_end].clone()
+    let parts = line.split(" ")
+    if parts.len() < 2 {
+        send_text(fd, 400, "text/plain; charset=utf-8", "bad request")
+        return
+    }
+    let path = parts[1].clone()
+    if path == "/" {
+        send_text(fd, 200, "text/html; charset=utf-8", page(options, model, state_json, view))
+        return
+    }
+    if path.starts_with("/assets/") {
+        let name = path["/assets/".len()..]
+        if !safe_asset_name(name) {
+            send_text(fd, 404, "text/plain; charset=utf-8", "not found")
+            return
+        }
+        let file = "${options.asset_dir}/${name}"
+        if !(std.sys.Fs.exists(file.clone())?) {
+            send_text(fd, 404, "text/plain; charset=utf-8", "not found")
+            return
+        }
+        let bytes = std.sys.Fs.read(file) ?? []
+        let content_type = if name.ends_with(".js") {
+            "text/javascript; charset=utf-8"
+        } else if name.ends_with(".css") {
+            "text/css; charset=utf-8"
+        } else {
+            "application/octet-stream"
+        }
+        send_response(fd, 200, content_type, bytes.view_of())
+        return
+    }
+    send_text(fd, 404, "text/plain; charset=utf-8", "not found")
+}
+
+pub fn serve<Model, Msg>(
+    options: ServerOptions,
+    model: Model,
+    state_json: str,
+    view: (Model) -> gothic.html.View<Msg>,
+) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
+    let listener = std.os.tcp_listen(0u32, options.port, 128)?
+    std.sys.Stdio.eprintln("gothic: listening on http://0.0.0.0:${options.port}")
+    while true {
+        match try std.os.accept(listener) {
+            .Ok(fd) => {
+                handle(fd, options, model, state_json, view) ?? ()
+                std.os.close_quiet(move fd)
+            }
+            .Err(_) => {}
+        }
+    }
+    std.os.close(move listener)?
+}

@@ -854,7 +854,12 @@ fn parse_primary(mut p: Parser, allow_record: bool) -> u32 {
             bump(mut p)
             match take_ident(mut p) {
                 .Some(name) => {
-                    value = add_expr(mut p, move gothic.ast.Expr.Field { base: value, name })
+                    if at(p, .LParen) {
+                        let args = parse_call_args(mut p)
+                        value = add_expr(mut p, move gothic.ast.Expr.MethodCall { base: value, name, args: move args })
+                    } else {
+                        value = add_expr(mut p, move gothic.ast.Expr.Field { base: value, name })
+                    }
                 }
                 .None => {
                     diag(mut p, "expected a field name after `.`")

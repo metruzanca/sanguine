@@ -6,6 +6,7 @@ pub enum Msg {
     Dec
 }
 
+@derive(std.Json)
 pub struct Model {
     count: i64
 }

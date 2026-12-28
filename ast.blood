@@ -66,6 +66,7 @@ pub enum Expr {
     Closure { params: Vec<str>, body: u32 }
     Index { base: u32, index: u32 }
     Field { base: u32, name: str }
+    MethodCall { base: u32, name: str, args: Vec<u32> }
 }
 
 pub struct MatchArm {

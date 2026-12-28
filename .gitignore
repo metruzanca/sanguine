@@ -7,3 +7,6 @@
 *.o
 *.obj
 /gothic_blood
+/examples/*/dist/
+/examples/*/server
+/gothic

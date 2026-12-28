@@ -330,17 +330,7 @@ fn emit_constructor(mut g: Gen, env: Env, parts: Vec<str>, dot: bool, args: Vec<
     .Some(out)
 }
 
-fn emit_method(mut g: Gen, env: Env, parts: Vec<str>, args: Vec<u32>) -> str {
-    let method = get_part(parts, parts.len() - 1)
-    let receiver: str = ""
-    let i: u64 = 0
-    while i + 1 < parts.len() {
-        if i > 0 {
-            receiver.push(".")
-        }
-        receiver.push(get_part(parts, i))
-        i = i + 1
-    }
+fn emit_method_on(mut g: Gen, env: Env, receiver: str, method: str, args: Vec<u32>) -> str {
     let compiled_args: Vec<str> = []
     for arg in args {
         compiled_args.push(emit_expr(mut g, env, arg))
@@ -382,6 +372,20 @@ fn emit_method(mut g: Gen, env: Env, parts: Vec<str>, args: Vec<u32>) -> str {
     }
     add_diag(mut g, "method `$method` is not supported in client code")
     "undefined"
+}
+
+fn emit_method(mut g: Gen, env: Env, parts: Vec<str>, args: Vec<u32>) -> str {
+    let method = get_part(parts, parts.len() - 1)
+    let receiver: str = ""
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        if i > 0 {
+            receiver.push(".")
+        }
+        receiver.push(get_part(parts, i))
+        i = i + 1
+    }
+    emit_method_on(mut g, env, receiver, method, args)
 }
 
 fn emit_call(mut g: Gen, env: Env, callee: u32, args: Vec<u32>) -> str {
@@ -547,6 +551,10 @@ fn emit_expr(mut g: Gen, env: Env, id: u32) -> str {
             }
             let code = emit_expr(mut g, inner, body)
             "((${std.text.join(params, ", ")}) => ${code})"
+        }
+        .MethodCall { base, name, args } => {
+            let receiver = emit_expr(mut g, env.clone(), base)
+            emit_method_on(mut g, env, receiver, name, args)
         }
         .Index { base, index } => {
             let b = emit_expr(mut g, env.clone(), base)

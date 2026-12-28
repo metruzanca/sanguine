@@ -2,4 +2,5 @@ Package {
     name: "gothic"
     version: "0.1.0"
     entry: "gothic.cli.main"
+    ffi: Ffi {}
 }
