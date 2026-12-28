@@ -416,6 +416,11 @@ fn emit_call(mut g: Gen, env: Env, callee: u32, args: Vec<u32>) -> str {
                     return "structuredClone(${emit_expr(mut g, env, args[0])})"
                 }
             }
+            if fn_name == "show" {
+                if args.len() == 1 {
+                    return "String(${emit_expr(mut g, env, args[0])})"
+                }
+            }
             // Check that a user function exists. Built-ins are accepted for now.
             let out: str = fn_name
             out.push("(")
@@ -671,7 +676,260 @@ fn emit_stmt(mut g: Gen, env: Env, id: u32) -> str {
     }
 }
 
+fn expr_text_literal(g: Gen, id: u32) -> Option<str> {
+    match g.program.exprs.get_cloned(id.to_u64()) {
+        .Some(.Text { text }) => .Some(text),
+        _ => .None,
+    }
+}
+
+fn call_parts(g: Gen, callee: u32) -> Option<(Vec<str>, bool)> {
+    match g.program.exprs.get_cloned(callee.to_u64()) {
+        .Some(.Name { parts, dot }) => .Some((parts, dot)),
+        _ => .None,
+    }
+}
+
+fn html_builder(g: Gen, callee: u32) -> Option<str> {
+    match call_parts(g, callee) {
+        .Some((parts, dot)) => {
+            if dot || parts.len() < 2 {
+                return .None
+            }
+            let owner = get_part(parts.clone(), parts.len() - 2)
+            if owner != "html" {
+                return .None
+            }
+            .Some(get_part(parts, parts.len() - 1))
+        }
+        .None => .None,
+    }
+}
+
+fn is_element_tag(name: str) -> bool {
+    name == "div" || name == "main" || name == "section" || name == "header" || name == "footer"
+        || name == "nav" || name == "aside" || name == "article" || name == "h1" || name == "h2"
+        || name == "h3" || name == "h4" || name == "p" || name == "span" || name == "strong"
+        || name == "em" || name == "button" || name == "label" || name == "ul" || name == "ol"
+        || name == "li" || name == "pre" || name == "code" || name == "blockquote" || name == "table"
+        || name == "thead" || name == "tbody" || name == "tr" || name == "th" || name == "td"
+        || name == "form" || name == "a" || name == "img" || name == "hr"
+}
+
+fn emit_attr_js(mut g: Gen, env: Env, id: u32) -> str {
+    let expr = match g.program.exprs.get_cloned(id.to_u64()) {
+        .Some(e) => e,
+        .None => return "__g.attr(\"\", \"\")",
+    }
+    match expr {
+        .Call { callee, args } => {
+            let name = match html_builder(g, callee) {
+                .Some(n) => n,
+                .None => {
+                    add_diag(mut g, "attributes must use gothic.html constructors")
+                    return "__g.attr(\"\", \"\")"
+                }
+            }
+            if name == "class" {
+                if args.len() == 1 {
+                    let value = match expr_text_literal(g, args[0]) {
+                        .Some(t) => js_string(t),
+                        .None => js_string(""),
+                    }
+                    return "__g.attr(\"class\", ${value})"
+                }
+            }
+            if name == "attr" {
+                if args.len() == 2 {
+                    let attr_name = match expr_text_literal(g, args[0]) {
+                        .Some(t) => t,
+                        .None => {
+                            add_diag(mut g, "attribute names must be static strings")
+                            "".clone()
+                        }
+                    }
+                    if expr_text_literal(g, args[1]) is .Some(value_text) {
+                        return "__g.attr(${js_string(attr_name)}, ${js_string(value_text)})"
+                    }
+                    let value = emit_expr(mut g, env, args[1])
+                    return "__g.attrLive(${js_string(attr_name)}, () => String(${value}))"
+                }
+            }
+            if name == "on_click" {
+                if args.len() == 1 {
+                    let msg = emit_expr(mut g, env, args[0])
+                    return "__g.on(\"click\", () => __e.send(${msg}))"
+                }
+            }
+            add_diag(mut g, "unsupported attribute constructor `$name`")
+            "__g.attr(\"\", \"\")"
+        }
+        _ => {
+            add_diag(mut g, "attribute lists must contain gothic.html constructors")
+            "__g.attr(\"\", \"\")"
+        }
+    }
+}
+
+fn expr_list_items(g: Gen, id: u32) -> Option<Vec<u32>> {
+    match g.program.exprs.get_cloned(id.to_u64()) {
+        .Some(.List { items }) => .Some(items),
+        _ => .None,
+    }
+}
+
+fn emit_attr_list(mut g: Gen, env: Env, id: u32) -> str {
+    let items = match expr_list_items(g, id) {
+        .Some(v) => v,
+        .None => {
+            add_diag(mut g, "the attribute argument must be a list literal")
+            return "[]"
+        }
+    }
+    let compiled: Vec<str> = []
+    for item in items {
+        compiled.push(emit_attr_js(mut g, env.clone(), item))
+    }
+    "[${std.text.join(compiled, ", ")}]"
+}
+
+fn emit_view(mut g: Gen, env: Env, id: u32) -> str {
+    let expr = match g.program.exprs.get_cloned(id.to_u64()) {
+        .Some(e) => e,
+        .None => return "__g.frag([])",
+    }
+    match expr {
+        .Call { callee, args } => {
+            let name = match html_builder(g, callee) {
+                .Some(n) => n,
+                .None => {
+                    let value = emit_expr(mut g, env, id)
+                    add_diag(mut g, "view expressions must use gothic.html constructors")
+                    return "__g.textStatic(\"\")"
+                }
+            }
+            if name == "text" {
+                if args.len() == 1 {
+                    if expr_text_literal(g, args[0]) is .Some(value) {
+                        return "__g.textStatic(${js_string(value)})"
+                    }
+                    let value = emit_expr(mut g, env, args[0])
+                    return "__g.text(() => String(${value}))"
+                }
+            }
+            if name == "if_" {
+                if args.len() == 3 {
+                    let cond = emit_expr(mut g, env.clone(), args[0])
+                    let then_list = emit_view_list(mut g, env.clone(), args[1])
+                    let else_list = emit_view_list(mut g, env, args[2])
+                    return "__g.branch(() => ${cond}, () => __g.frag(${then_list}), () => __g.frag(${else_list}))"
+                }
+            }
+            if name == "element" {
+                if args.len() == 3 {
+                    let tag = match expr_text_literal(g, args[0]) {
+                        .Some(t) => t,
+                        .None => {
+                            add_diag(mut g, "element tag names must be static strings")
+                            "div".clone()
+                        }
+                    }
+                    let attrs = emit_attr_list(mut g, env.clone(), args[1])
+                    let children = emit_view_list(mut g, env, args[2])
+                    return "__g.el(${js_string(tag)}, ${attrs}, ${children})"
+                }
+            }
+            if is_element_tag(name) {
+                if name == "input" && args.len() == 1 {
+                    let attrs = emit_attr_list(mut g, env.clone(), args[0])
+                    return "__g.el(\"input\", ${attrs}, [])"
+                }
+                if name == "img" && args.len() == 1 {
+                    let attrs = emit_attr_list(mut g, env.clone(), args[0])
+                    return "__g.el(\"img\", ${attrs}, [])"
+                }
+                if args.len() == 2 {
+                    let attrs = emit_attr_list(mut g, env.clone(), args[0])
+                    let children = emit_view_list(mut g, env, args[1])
+                    return "__g.el(\"${name}\", ${attrs}, ${children})"
+                }
+            }
+            add_diag(mut g, "unsupported view constructor `$name`")
+            "__g.frag([])"
+        }
+        _ => {
+            add_diag(mut g, "view expressions must use gothic.html constructors")
+            "__g.frag([])"
+        }
+    }
+}
+
+fn emit_view_list(mut g: Gen, env: Env, id: u32) -> str {
+    let items = match expr_list_items(g, id) {
+        .Some(v) => v,
+        .None => {
+            add_diag(mut g, "children must be written as a list literal")
+            return "[]"
+        }
+    }
+    let compiled: Vec<str> = []
+    for item in items {
+        compiled.push(emit_view(mut g, env.clone(), item))
+    }
+    "[${std.text.join(compiled, ", ")}]"
+}
+
+fn tail_is_view(g: Gen, block_id: u32) -> bool {
+    match g.program.exprs.get_cloned(block_id.to_u64()) {
+        .Some(.Block { tail: .Some(t), .. }) => {
+            match g.program.exprs.get_cloned(t.to_u64()) {
+                .Some(.Call { callee, .. }) => html_builder(g, callee) is .Some(_),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn emit_view_function(mut g: Gen, f: gothic.ast.FnDecl) -> str {
+    let params: Vec<str> = []
+    for p in f.params {
+        params.push(p.clone())
+    }
+    let out = "export function ${f.name}(__e, ${std.text.join(params, ", ")}) {"
+    let block = match g.program.exprs.get_cloned(f.body.to_u64()) {
+        .Some(.Block { stmts, tail: .Some(t) }) => (stmts, t),
+        _ => {
+            add_diag(mut g, "view function needs a block body")
+            return ""
+        }
+    }
+    let (stmts, tail) = block
+    if stmts.len() > 0 {
+        add_diag(mut g, "locals in view functions are not supported yet")
+    }
+    let env = Env.empty()
+    for p in params {
+        env.names.push(p.clone())
+    }
+    let body = emit_view(mut g, env, tail)
+    out.push(" const __root = ${body};")
+    let model_name = if f.params.len() > 0 {
+        match f.params.get_cloned(0) {
+            .Some(p) => p,
+            .None => "m".clone(),
+        }
+    } else {
+        "m".clone()
+    }
+    out.push(" return __g.model(__root, (__next) => { $model_name = __next; }); }")
+    out
+}
+
 fn emit_function(mut g: Gen, f: gothic.ast.FnDecl) -> str {
+    if tail_is_view(g, f.body) {
+        return emit_view_function(mut g, f)
+    }
     let env = Env.empty()
     let params: Vec<str> = []
     for p in f.params {
@@ -716,7 +974,7 @@ fn emit_function(mut g: Gen, f: gothic.ast.FnDecl) -> str {
 }
 
 fn prelude() -> str {
-    "const __eq = (a, b) => {\n  if (Object.is(a, b)) return true;\n  if (a === null || b === null || typeof a !== \"object\" || typeof b !== \"object\") return false;\n  if (Array.isArray(a) || Array.isArray(b)) {\n    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => __eq(x, b[i]));\n  }\n  const ak = Object.keys(a);\n  const bk = Object.keys(b);\n  return ak.length === bk.length && ak.every((k) => __eq(a[k], b[k]));\n};\n\n"
+    "import * as __g from \"./runtime.js\";\n\nconst __eq = (a, b) => {\n  if (Object.is(a, b)) return true;\n  if (a === null || b === null || typeof a !== \"object\" || typeof b !== \"object\") return false;\n  if (Array.isArray(a) || Array.isArray(b)) {\n    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => __eq(x, b[i]));\n  }\n  const ak = Object.keys(a);\n  const bk = Object.keys(b);\n  return ak.length === bk.length && ak.every((k) => __eq(a[k], b[k]));\n};\n\n"
 }
 
 pub fn generate(move program: gothic.ast.Program) -> Generated {
@@ -726,6 +984,7 @@ pub fn generate(move program: gothic.ast.Program) -> Generated {
         out.push(emit_function(mut g, f))
         out.push("\n\n")
     }
+    out.push("export function start(root, initial) { return __g.mount({ root, initial, init, update, view }); }\n")
     Generated { code: out, diagnostics: move g.diagnostics }
 }
 

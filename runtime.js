@@ -1,0 +1,211 @@
+// Gothic browser runtime. Generated modules import these helpers. This file
+// owns DOM adoption and the update loop; it contains no application logic.
+
+function attrDescriptor(kind, name, value) {
+  return { kind, name, value };
+}
+
+export function textStatic(value) {
+  return {
+    mount(parent, before) {
+      this.node = document.createTextNode(String(value));
+      parent.insertBefore(this.node, before);
+    },
+    update() {},
+    dispose() {
+      if (this.node) this.node.remove();
+    },
+  };
+}
+
+export function text(getter) {
+  return {
+    mount(parent, before) {
+      this.node = document.createTextNode(String(getter()));
+      parent.insertBefore(this.node, before);
+    },
+    update() {
+      this.node.nodeValue = String(getter());
+    },
+    dispose() {
+      if (this.node) this.node.remove();
+    },
+  };
+}
+
+export function attr(name, value) {
+  return attrDescriptor("static", name, value);
+}
+
+export function attrLive(name, getter) {
+  return attrDescriptor("live", name, (() => getter()));
+}
+
+function applyAttribute(el, name, value) {
+  if (value == null || value === false) {
+    el.removeAttribute(name);
+    return;
+  }
+  if (name === "checked" || name === "selected" || name === "disabled" || name === "hidden") {
+    if (value) el.setAttribute(name, "");
+    else el.removeAttribute(name);
+    return;
+  }
+  const next = String(value);
+  if (name === "value" && "value" in el) {
+    if (el.value !== next) el.value = next;
+  }
+  if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+}
+
+export function on(event, handler) {
+  return attrDescriptor("event", event, handler);
+}
+
+export function el(tag, attrs, children) {
+  const listeners = [];
+  const view = {
+    dom: null,
+    mount(parent, before) {
+      const dom = document.createElement(tag);
+      this.dom = dom;
+      for (const item of attrs) {
+        if (item.kind === "static") applyAttribute(dom, item.name, item.value);
+        else if (item.kind === "live") applyAttribute(dom, item.name, item.value());
+        else if (item.kind === "event") {
+          const controller = new AbortController();
+          dom.addEventListener(item.name, item.value, { signal: controller.signal });
+          listeners.push(controller);
+        }
+      }
+      for (const child of children) child.mount(dom, null);
+      parent.insertBefore(dom, before);
+    },
+    update() {
+      for (const item of attrs) {
+        if (item.kind === "live") applyAttribute(this.dom, item.name, item.value());
+      }
+      for (const child of children) child.update();
+    },
+    dispose() {
+      for (const controller of listeners) controller.abort();
+      for (const child of children) child.dispose();
+      if (this.dom) this.dom.remove();
+    },
+  };
+  return view;
+}
+
+export function frag(children) {
+  return {
+    children,
+    mount(parent, before) {
+      for (const child of children) child.mount(parent, before);
+    },
+    update() {
+      for (const child of children) child.update();
+    },
+    dispose() {
+      for (const child of children) child.dispose();
+    },
+  };
+}
+
+export function branch(test, buildThen, buildElse) {
+  return {
+    current: null,
+    active: null,
+    mount(parent, before) {
+      const start = document.createComment("g:if");
+      const end = document.createComment("g:if:end");
+      this.start = start;
+      this.end = end;
+      parent.insertBefore(start, before);
+      parent.insertBefore(end, before);
+      this.parent = parent;
+      this.buildThen = buildThen;
+      this.buildElse = buildElse;
+      this.set(test() ? "then" : "else", buildThen, buildElse);
+    },
+    set(next, buildThen, buildElse) {
+      if (this.current === next) return;
+      if (this.current && this.currentView) {
+        this.currentView.dispose();
+        this.currentView = null;
+      }
+      this.current = next;
+      const view = next === "then" ? buildThen() : buildElse();
+      this.currentView = view;
+      view.mount(this.parent, this.end);
+    },
+    update() {
+      this.set(test() ? "then" : "else", this.buildThen, this.buildElse);
+      if (this.currentView) this.currentView.update();
+    },
+    dispose() {
+      if (this.currentView) this.currentView.dispose();
+      this.currentView = null;
+      if (this.start) this.start.remove();
+      if (this.end) this.end.remove();
+    },
+  };
+}
+
+export function model(root, set) {
+  return {
+    mount(parent, before) {
+      root.mount(parent, before);
+    },
+    update(next) {
+      set(next);
+      root.update();
+    },
+    dispose() {
+      root.dispose();
+    },
+  };
+}
+
+export function mount({ root, initial, init, update, view }) {
+  let modelValue = initial !== undefined ? initial : init();
+  let current = null;
+  let disposed = false;
+  const queue = [];
+  let draining = false;
+
+  const env = {
+    send(msg) {
+      if (disposed) return;
+      queue.push(msg);
+      if (draining) return;
+      draining = true;
+      try {
+        while (queue.length) {
+          modelValue = update(modelValue, queue.shift());
+          if (current) current.update(modelValue);
+        }
+      } catch (error) {
+        console.error("gothic update failed", error);
+        throw error;
+      } finally {
+        draining = false;
+      }
+    },
+  };
+
+  current = view(env, modelValue);
+  current.mount(root, null);
+
+  return {
+    send: env.send,
+    get model() {
+      return modelValue;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (current) current.dispose();
+      root.replaceChildren();
+    },
+  };
+}

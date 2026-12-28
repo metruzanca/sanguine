@@ -1,0 +1,7 @@
+Package {
+    name: "counter"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "gothic", source: .Path { path: "../.." } }
+    ]
+}
