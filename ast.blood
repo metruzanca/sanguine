@@ -63,6 +63,9 @@ pub enum Expr {
     Match { value: u32, arms: Vec<u32> }
     Block { stmts: Vec<u32>, tail: Option<u32> }
     List { items: Vec<u32> }
+    Closure { params: Vec<str>, body: u32 }
+    Index { base: u32, index: u32 }
+    Field { base: u32, name: str }
 }
 
 pub struct MatchArm {

@@ -761,7 +761,114 @@ fn parse_if(mut p: Parser) -> u32 {
     add_expr(mut p, move gothic.ast.Expr.If { cond, then, otherwise })
 }
 
+fn looks_like_closure(p: Parser) -> bool {
+    let i = p.pos + 1
+    let depth: u64 = 0
+    while i < p.tokens.len() {
+        let kind = p.tokens[i].kind
+        if kind == .FatArrow && depth == 0 {
+            return true
+        }
+        if depth == 0 {
+            if kind == .RBrace || kind == .Eof || kind == .LBrace || kind == .Semicolon || kind == .Eq {
+                return false
+            }
+            if kind == .Ident {
+                let text = gothic.lexer.token_text(p.src, p.tokens[i])
+                if text == "let" || text == "return" || text == "if" || text == "match" || text == "for" || text == "while" || text == "loop" {
+                    return false
+                }
+            }
+        }
+        if kind == .LParen || kind == .LBracket {
+            depth = depth + 1
+        } else if kind == .RParen || kind == .RBracket {
+            if depth > 0 {
+                depth = depth - 1
+            }
+        }
+        i = i + 1
+    }
+    false
+}
+
+fn parse_closure(mut p: Parser) -> u32 {
+    bump(mut p) // {
+    let params: Vec<str> = []
+    while !at(p, .FatArrow) && !at(p, .Eof) {
+        if at(p, .LParen) || at(p, .RParen) || at(p, .Comma) {
+            bump(mut p)
+            continue
+        }
+        if at(p, .Ident) {
+            let name = gothic.lexer.token_text(p.src, p.tokens[p.pos])
+            bump(mut p)
+            if at(p, .Colon) {
+                bump(mut p)
+                let parens: u64 = 0
+                let angles: u64 = 0
+                while !at(p, .Eof) {
+                    if parens == 0 && angles == 0 && (at(p, .Comma) || at(p, .FatArrow) || at(p, .RParen)) {
+                        break
+                    }
+                    let kind = p.tokens[p.pos].kind
+                    if kind == .LParen {
+                        parens = parens + 1
+                    } else if kind == .RParen {
+                        if parens > 0 {
+                            parens = parens - 1
+                        }
+                    } else if kind == .Lt {
+                        angles = angles + 1
+                    } else if kind == .Gt {
+                        if angles > 0 {
+                            angles = angles - 1
+                        }
+                    }
+                    bump(mut p)
+                }
+            }
+            params.push(move name)
+            continue
+        }
+        // Unknown tokens in a closure header.
+        bump(mut p)
+    }
+    expect_kind(mut p, .FatArrow, "`=>`")
+    let body = parse_expr(mut p, true)
+    expect_kind(mut p, .RBrace, "`}`")
+    add_expr(mut p, move gothic.ast.Expr.Closure { params: move params, body })
+}
+
 fn parse_primary(mut p: Parser, allow_record: bool) -> u32 {
+    let value = parse_atom(mut p, allow_record)
+    while true {
+        if at(p, .LBracket) {
+            bump(mut p)
+            let index = parse_expr(mut p, true)
+            expect_kind(mut p, .RBracket, "`]`")
+            value = add_expr(mut p, move gothic.ast.Expr.Index { base: value, index })
+            continue
+        }
+        if at(p, .Dot) {
+            bump(mut p)
+            match take_ident(mut p) {
+                .Some(name) => {
+                    value = add_expr(mut p, move gothic.ast.Expr.Field { base: value, name })
+                }
+                .None => {
+                    diag(mut p, "expected a field name after `.`")
+                    break
+                }
+            }
+            continue
+        }
+        break
+    }
+    value
+}
+
+fn parse_atom(mut p: Parser, allow_record: bool) -> u32 {
     let tok = current(p)
     match tok.kind {
         .Number => {
@@ -796,7 +903,7 @@ fn parse_primary(mut p: Parser, allow_record: bool) -> u32 {
             expect_kind(mut p, .RBracket, "`]`")
             add_expr(mut p, move gothic.ast.Expr.List { items: move items })
         }
-        .LBrace => parse_block(mut p),
+        .LBrace => if looks_like_closure(p) { parse_closure(mut p) } else { parse_block(mut p) },
         .Dot => {
             bump(mut p)
             let first = match take_ident(mut p) {
@@ -1002,5 +1109,10 @@ test "parses if, let, call and list" {
 
 test "parses enum patterns with guards" {
     let result = parse("fn f(m: Msg) -> i64 { match m { .N(n) if n > 0 => n, .N(_) => 0, .None => 1 } }")
+    assert result.diagnostics.len() == 0
+}
+
+test "parses closures for list rendering" {
+    let result = parse("fn f() -> i64 { let g = each(items, { item: Item, i: u64 => item.n + i })\n g }")
     assert result.diagnostics.len() == 0
 }

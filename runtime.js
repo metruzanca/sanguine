@@ -62,6 +62,13 @@ export function on(event, handler) {
   return attrDescriptor("event", event, handler);
 }
 
+export function onInput(handler) {
+  return attrDescriptor("event", "input", (event) => {
+    const target = event.target;
+    handler({ value: target && target.value != null ? String(target.value) : "", checked: !!(target && target.checked) });
+  });
+}
+
 export function el(tag, attrs, children) {
   const listeners = [];
   const view = {
@@ -145,6 +152,72 @@ export function branch(test, buildThen, buildElse) {
     dispose() {
       if (this.currentView) this.currentView.dispose();
       this.currentView = null;
+      if (this.start) this.start.remove();
+      if (this.end) this.end.remove();
+    },
+  };
+}
+
+
+export function row(root, set) {
+  return {
+    mount(parent, before) {
+      root.mount(parent, before);
+    },
+    updateItem(nextItem, nextIndex) {
+      set(nextItem, nextIndex);
+      root.update();
+    },
+    dispose() {
+      root.dispose();
+    },
+  };
+}
+
+export function each(getItems, buildRow) {
+  return {
+    rows: [],
+    mount(parent, before) {
+      this.parent = parent;
+      this.start = document.createComment("g:each");
+      this.end = document.createComment("g:each:end");
+      parent.insertBefore(this.start, before);
+      parent.insertBefore(this.end, before);
+      this.refresh();
+    },
+    addRow(item, index) {
+      const start = document.createComment("g:row");
+      const end = document.createComment("g:row:end");
+      this.parent.insertBefore(start, this.end);
+      this.parent.insertBefore(end, this.end);
+      const view = buildRow(item, index);
+      view.mount(this.parent, end);
+      const entry = { start, end, view };
+      this.rows.push(entry);
+      return entry;
+    },
+    removeRow(entry) {
+      entry.view.dispose();
+      entry.start.remove();
+      entry.end.remove();
+    },
+    refresh() {
+      const items = getItems() || [];
+      while (this.rows.length > items.length) {
+        const entry = this.rows.pop();
+        this.removeRow(entry);
+      }
+      for (let i = 0; i < items.length; i++) {
+        if (i < this.rows.length) this.rows[i].view.updateItem(items[i], i);
+        else this.addRow(items[i], i);
+      }
+    },
+    update() {
+      this.refresh();
+    },
+    dispose() {
+      for (const entry of this.rows) this.removeRow(entry);
+      this.rows = [];
       if (this.start) this.start.remove();
       if (this.end) this.end.remove();
     },

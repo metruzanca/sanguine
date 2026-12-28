@@ -540,6 +540,23 @@ fn emit_expr(mut g: Gen, env: Env, id: u32) -> str {
             out.push("]")
             out
         }
+        .Closure { params, body } => {
+            let inner = Env { names: env.names.clone() }
+            for p in params {
+                inner.names.push(p.clone())
+            }
+            let code = emit_expr(mut g, inner, body)
+            "((${std.text.join(params, ", ")}) => ${code})"
+        }
+        .Index { base, index } => {
+            let b = emit_expr(mut g, env.clone(), base)
+            let i = emit_expr(mut g, env, index)
+            "${b}[${i}]"
+        }
+        .Field { base, name } => {
+            let b = emit_expr(mut g, env, base)
+            "${b}.${name}"
+        }
     }
 }
 
@@ -683,6 +700,13 @@ fn expr_text_literal(g: Gen, id: u32) -> Option<str> {
     }
 }
 
+fn closure_parts(g: Gen, id: u32) -> Option<(Vec<str>, u32)> {
+    match g.program.exprs.get_cloned(id.to_u64()) {
+        .Some(.Closure { params, body }) => .Some((params, body)),
+        _ => .None,
+    }
+}
+
 fn call_parts(g: Gen, callee: u32) -> Option<(Vec<str>, bool)> {
     match g.program.exprs.get_cloned(callee.to_u64()) {
         .Some(.Name { parts, dot }) => .Some((parts, dot)),
@@ -713,7 +737,7 @@ fn is_element_tag(name: str) -> bool {
         || name == "em" || name == "button" || name == "label" || name == "ul" || name == "ol"
         || name == "li" || name == "pre" || name == "code" || name == "blockquote" || name == "table"
         || name == "thead" || name == "tbody" || name == "tr" || name == "th" || name == "td"
-        || name == "form" || name == "a" || name == "img" || name == "hr"
+        || name == "form" || name == "a" || name == "img" || name == "input" || name == "hr"
 }
 
 fn emit_attr_js(mut g: Gen, env: Env, id: u32) -> str {
@@ -759,6 +783,21 @@ fn emit_attr_js(mut g: Gen, env: Env, id: u32) -> str {
                 if args.len() == 1 {
                     let msg = emit_expr(mut g, env, args[0])
                     return "__g.on(\"click\", () => __e.send(${msg}))"
+                }
+            }
+            if name == "on_input" {
+                if args.len() == 1 {
+                    if closure_parts(g, args[0]) is .Some(parts) {
+                        let (params, body_id) = parts
+                        let inner = Env { names: env.names.clone() }
+                        for p in params {
+                            inner.names.push(p.clone())
+                        }
+                        let body = emit_expr(mut g, inner, body_id)
+                        return "__g.onInput((e) => __e.send(${body}))"
+                    }
+                    add_diag(mut g, "on_input needs a closure receiving the input event")
+                    return "__g.attr(\"\", \"\")"
                 }
             }
             add_diag(mut g, "unsupported attribute constructor `$name`")
@@ -815,6 +854,24 @@ fn emit_view(mut g: Gen, env: Env, id: u32) -> str {
                     }
                     let value = emit_expr(mut g, env, args[0])
                     return "__g.text(() => String(${value}))"
+                }
+            }
+            if name == "each" {
+                if args.len() == 2 {
+                    let items = emit_expr(mut g, env.clone(), args[0])
+                    if closure_parts(g, args[1]) is .Some(parts) {
+                        let (params, body_id) = parts
+                        let inner = Env { names: env.names.clone() }
+                        for p in params.clone() {
+                            inner.names.push(p.clone())
+                        }
+                        let body = emit_view(mut g, inner, body_id)
+                        let first = get_part(params.clone(), 0)
+                        let second = get_part(params, 1)
+                        return "__g.each(() => ${items}, (${first}, ${second}) => { const __root = ${body}; return __g.row(__root, (__nextItem, __nextIndex) => { ${first} = __nextItem; ${second} = __nextIndex; }); })"
+                    }
+                    add_diag(mut g, "each needs a closure receiving the item and index")
+                    return "__g.frag([])"
                 }
             }
             if name == "if_" {

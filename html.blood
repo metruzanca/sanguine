@@ -3,12 +3,19 @@ namespace gothic.html
 pub enum Attr<Msg> {
     Static { name: str, value: str }
     OnClick { msg: Msg }
+    Event { name: str }
+}
+
+pub struct InputEvent {
+    pub value: str
+    pub checked: bool
 }
 
 pub enum View<Msg> {
     Text { value: str }
     Element { tag: str, attrs: Vec<Attr<Msg>>, children: Vec<View<Msg>> }
     Branch { cond: bool, then_children: Vec<View<Msg>>, else_children: Vec<View<Msg>> }
+    Fragment { children: Vec<View<Msg>> }
 }
 
 pub fn text<Msg>(value: str) -> View<Msg> {
@@ -25,6 +32,20 @@ pub fn attr<Msg>(name: str, value: str) -> Attr<Msg> {
 
 pub fn on_click<Msg>(move msg: Msg) -> Attr<Msg> {
     Attr.OnClick { msg }
+}
+
+pub fn on_input<Msg>(_handler: (InputEvent) -> Msg) -> Attr<Msg> {
+    Attr.Event { name: "input".clone() }
+}
+
+pub fn each<T, Msg>(items: Vec<T>, render: (T, u64) -> View<Msg>) -> View<Msg> {
+    let children: Vec<View<Msg>> = []
+    let i: u64 = 0
+    for item in items {
+        children.push(render(item, i))
+        i = i + 1
+    }
+    View.Fragment { children }
 }
 
 pub fn element<Msg>(move tag: str, move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
@@ -110,6 +131,9 @@ fn render_attrs<Msg>(attrs: Vec<Attr<Msg>>, mut out: str) {
             .OnClick { msg: _ } => {
                 out.push(" data-gothic-on-click")
             }
+            .Event { name } => {
+                out.push(" data-gothic-on-${name}")
+            }
         }
     }
 }
@@ -135,6 +159,11 @@ fn render_view<Msg>(view: View<Msg>, mut out: str) {
                 for child in else_children {
                     render_view(child, mut out)
                 }
+            }
+        }
+        .Fragment { children } => {
+            for child in children {
+                render_view(child, mut out)
             }
         }
     }
