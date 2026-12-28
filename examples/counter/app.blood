@@ -32,6 +32,11 @@ pub fn view(m: Model) -> gothic.html.View<Msg> {
                 [gothic.html.attr("aria-label", "decrement"), gothic.html.on_click(Msg.Dec)],
                 [gothic.html.text("-")],
             ),
+            gothic.html.text(" "),
+            gothic.html.button(
+                [gothic.html.attr("aria-label", "increment"), gothic.html.on_click(Msg.Inc)],
+                [gothic.html.text("+")],
+            ),
         ],
     )
 }

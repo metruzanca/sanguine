@@ -1,11 +1,48 @@
 [tasks.check]
-description = "Type-check the Blood packages"
+description = "Type-check the Blood workspace"
 run = "blood check"
 
 [tasks.test]
 description = "Run the Blood test suite"
 run = "blood test"
 
+[tasks.build]
+description = "Compile the client compiler, client modules, runtime, and example servers"
+run = "bash scripts/build.sh"
+
+[tasks."test:browser"]
+description = "Run the headless browser checks against the built examples"
+run = "node tests/browser.mjs"
+
 [tasks.ci]
-description = "Run all checks"
-depends = ["check", "test"]
+description = "Run every check in order"
+run = """
+mise run check
+mise run test
+mise run build
+mise run test:browser
+"""
+
+[tasks."serve:counter"]
+run = """
+test -x bin/counter-server || mise run build
+exec bin/counter-server
+"""
+
+[tasks."serve:todo"]
+run = """
+test -x bin/todo-server || mise run build
+exec bin/todo-server
+"""
+
+[tasks."serve:greet"]
+run = """
+test -x bin/greet-server || mise run build
+exec bin/greet-server
+"""
+
+[tasks."serve:site"]
+run = """
+test -x bin/site-server || mise run build
+exec bin/site-server
+"""
