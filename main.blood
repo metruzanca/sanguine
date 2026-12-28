@@ -1,13 +1,47 @@
-namespace gothic_blood
+namespace gothic.cli
 
-pub fn greet() -> str {
-    "hello from gothic_blood\n"
+fn usage() -> str {
+    "usage: gothicc <input.blood> [-o output.js]\n"
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+fn print_diagnostics(diagnostics: Vec<gothic.parser.Diagnostic>) -> bool needs { std.sys.Stdio } {
+    if diagnostics.len() == 0 {
+        return false
+    }
+    for d in diagnostics {
+        std.sys.Stdio.eprintln("${d.line}:${d.col}: ${d.message}")
+    }
+    true
 }
 
-test "greets" {
-    assert greet() == "hello from gothic_blood\n"
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln(usage())
+        return
+    }
+    let input = args[0].clone()
+    let output: Option<str> = .None
+    if args.len() >= 3 && args[1] == "-o" {
+        output = .Some(args[2].clone())
+    }
+    let source = std.sys.Fs.read_text(input.clone())?
+    let parsed = gothic.parser.parse(move source)
+    if print_diagnostics(parsed.diagnostics) {
+        std.sys.Stdio.eprintln("gothicc: client compilation failed")
+        return
+    }
+    let generated = gothic.gen.generate(move parsed.program)
+    if print_diagnostics(generated.diagnostics) {
+        std.sys.Stdio.eprintln("gothicc: client compilation failed")
+        return
+    }
+    match output {
+        .Some(path) => std.sys.write_text(path, generated.code)?
+        .None => std.sys.Stdio.write_out(generated.code)?
+    }
+}
+
+test "usage mentions the input file" {
+    assert usage().contains("input.blood")
 }

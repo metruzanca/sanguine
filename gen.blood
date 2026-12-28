@@ -1,0 +1,739 @@
+namespace gothic.gen
+
+pub struct Generated {
+    pub code: str
+    pub diagnostics: Vec<gothic.parser.Diagnostic>
+}
+
+struct Env {
+    names: Vec<str>
+}
+
+fn Env.empty() -> Env {
+    Env { names: [] }
+}
+
+fn Env.has(e: Env, name: str) -> bool {
+    for n in e.names {
+        if n == name {
+            return true
+        }
+    }
+    false
+}
+
+fn Env.with(e: Env, name: str) -> Env {
+    let names = e.names.clone()
+    names.push(name.clone())
+    Env { names }
+}
+
+struct ResolvedVariant {
+    enum_name: str
+    fields: Vec<str>
+    named: bool
+}
+
+struct Gen {
+    program: gothic.ast.Program
+    diagnostics: Vec<gothic.parser.Diagnostic>
+}
+
+fn add_diag(mut g: Gen, message: str) {
+    g.diagnostics.push(gothic.parser.Diagnostic { line: 1, col: 1, message: message.clone() })
+}
+
+fn builtin_field(enum_name: str, variant: str) -> Option<ResolvedVariant> {
+    if enum_name == "Option" {
+        if variant == "Some" {
+            return .Some(ResolvedVariant { enum_name: "Option", fields: ["_0"], named: false })
+        }
+        if variant == "None" {
+            return .Some(ResolvedVariant { enum_name: "Option", fields: [], named: false })
+        }
+    }
+    if enum_name == "Result" {
+        if variant == "Ok" {
+            return .Some(ResolvedVariant { enum_name: "Result", fields: ["_0"], named: false })
+        }
+        if variant == "Err" {
+            return .Some(ResolvedVariant { enum_name: "Result", fields: ["_0"], named: false })
+        }
+    }
+    .None
+}
+
+fn variant_in_enum(program: gothic.ast.Program, enum_name: str, variant: str) -> Option<ResolvedVariant> {
+    for decl in program.enums {
+        if decl.name == enum_name {
+            for v in decl.variants {
+                if v.name == variant {
+                    return .Some(ResolvedVariant { enum_name: enum_name.clone(), fields: v.fields.clone(), named: v.named })
+                }
+            }
+        }
+    }
+    builtin_field(enum_name, variant)
+}
+
+fn unique_variant(program: gothic.ast.Program, variant: str) -> Option<ResolvedVariant> {
+    let found: Option<ResolvedVariant> = .None
+    let count: u64 = 0
+    for decl in program.enums {
+        for v in decl.variants {
+            if v.name == variant {
+                found = .Some(ResolvedVariant { enum_name: decl.name.clone(), fields: v.fields.clone(), named: v.named })
+                count = count + 1
+            }
+        }
+    }
+    if count == 0 {
+        if builtin_field("Option", variant) is .Some(v) {
+            return .Some(v)
+        }
+        if builtin_field("Result", variant) is .Some(v) {
+            return .Some(v)
+        }
+        return .None
+    }
+    if count == 1 {
+        found
+    } else {
+        .None
+    }
+}
+
+fn resolve_variant(program: gothic.ast.Program, parts: Vec<str>, dot: bool) -> Option<ResolvedVariant> {
+    if parts.len() == 0 {
+        return .None
+    }
+    if dot {
+        let variant = match parts.get_cloned(parts.len() - 1) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        return unique_variant(program, variant)
+    }
+    if parts.len() >= 2 {
+        let enum_name = match parts.get_cloned(parts.len() - 2) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        let variant = match parts.get_cloned(parts.len() - 1) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        return variant_in_enum(program, enum_name, variant)
+    }
+    .None
+}
+
+fn is_struct(program: gothic.ast.Program, parts: Vec<str>) -> bool {
+    let name = if parts.len() == 0 {
+        return false
+    } else {
+        match parts.get_cloned(parts.len() - 1) {
+            .Some(v) => v,
+            .None => return false,
+        }
+    }
+    for s in program.structs {
+        if s.name == name {
+            return true
+        }
+    }
+    false
+}
+
+fn trim_number(text: str) -> str {
+    let out: str = ""
+    let suffix_started = false
+    for c in text.chars() {
+        if c == 95u32 {
+            continue
+        }
+        let alpha = (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32)
+        if alpha {
+            suffix_started = true
+            continue
+        }
+        if !suffix_started && c < 128u32 {
+            out.push_byte(c.to_u8())
+        }
+    }
+    out
+}
+
+fn js_string(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        if c == 34u32 {
+            out.push("\\\"")
+        } else if c == 92u32 {
+            out.push("\\\\")
+        } else if c == 10u32 {
+            out.push("\\n")
+        } else if c == 13u32 {
+            out.push("\\r")
+        } else if c == 9u32 {
+            out.push("\\t")
+        } else if c == 36u32 {
+            // Blood `$$` is a literal dollar sign. Other interpolation is rejected before here.
+            out.push("$$")
+        } else {
+            let b = if c < 128u32 { c.to_u8() } else { 63u8 }
+            out.push_byte(b)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+fn field_name(fields: Vec<str>, index: u64) -> str {
+    if index < fields.len() {
+        match fields.get_cloned(index) {
+            .Some(v) => v,
+            .None => "_${index}",
+        }
+    } else {
+        "_${index}"
+    }
+}
+
+fn lookup_local(env: Env, name: str) -> bool {
+    env.has(name)
+}
+
+fn get_part(parts: Vec<str>, index: u64) -> str {
+    if index < parts.len() {
+        match parts.get_cloned(index) {
+            .Some(v) => v,
+            .None => "",
+        }
+    } else {
+        ""
+    }
+}
+
+fn join_parts(parts: Vec<str>) -> str {
+    let out: str = ""
+    let first = true
+    for p in parts {
+        if !first {
+            out.push(".")
+        }
+        out.push(p)
+        first = false
+    }
+    out
+}
+
+fn emit_name(mut g: Gen, env: Env, parts: Vec<str>, dot: bool) -> str {
+    if parts.len() == 0 {
+        add_diag(mut g, "empty name")
+        return "undefined"
+    }
+    let first = get_part(parts, 0)
+    if !dot && lookup_local(env, first) {
+        let out: str = first
+        let i: u64 = 1
+        while i < parts.len() {
+            out.push(".")
+            out.push(get_part(parts, i))
+            i = i + 1
+        }
+        return out
+    }
+    match resolve_variant(g.program, parts.clone(), dot) {
+        .Some(v) => {
+            if v.fields.len() == 0 {
+                return "{ __enum: \"${v.enum_name}\", tag: \"${get_part(parts, parts.len() - 1)}\" }"
+            }
+            add_diag(mut g, "variant `${v.enum_name}.${get_part(parts, parts.len() - 1)}` needs arguments")
+            "undefined"
+        }
+        .None => {
+            if parts.len() == 1 {
+                // A function name used as a value. JS functions are first-class values.
+                return get_part(parts, 0)
+            }
+            add_diag(mut g, "cannot resolve name `${join_parts(parts)}` in client code")
+            "undefined"
+        }
+    }
+}
+
+fn emit_field_init(mut g: Gen, env: Env, field: gothic.ast.FieldInit) -> str {
+    if field.name == ".." {
+        let base = emit_expr(mut g, env, field.value)
+        return "...${base}"
+    }
+    let value = emit_expr(mut g, env, field.value)
+    if field.name == ".." {
+        return "...${value}"
+    }
+    "${field.name}: ${value}"
+}
+
+fn emit_record(mut g: Gen, env: Env, parts: Vec<str>, dot: bool, fields: Vec<gothic.ast.FieldInit>) -> str {
+    if resolve_variant(g.program, parts.clone(), dot) is .Some(v) {
+        let tag = get_part(parts, parts.len() - 1)
+        let out = "{ __enum: \"${v.enum_name}\", tag: \"$tag\""
+        for init in fields {
+            if init.name == ".." {
+                add_diag(mut g, "spread is not supported in enum construction")
+                continue
+            }
+            let value = emit_expr(mut g, env, init.value)
+            out.push(", ${init.name}: ${value}")
+        }
+        out.push(" }")
+        return out
+    }
+    if !is_struct(g.program, parts.clone()) {
+        add_diag(mut g, "unknown record type `${join_parts(parts)}`")
+    }
+    let out = "{"
+    let first = true
+    for init in fields {
+        if !first {
+            out.push(",")
+        }
+        first = false
+        if init.name == ".." {
+            let base = emit_expr(mut g, env, init.value)
+            out.push(" ...${base}")
+        } else {
+            let value = emit_expr(mut g, env, init.value)
+            out.push(" ${init.name}: ${value}")
+        }
+    }
+    out.push(" }")
+    out
+}
+
+fn emit_constructor(mut g: Gen, env: Env, parts: Vec<str>, dot: bool, args: Vec<u32>) -> Option<str> {
+    let v = match resolve_variant(g.program, parts.clone(), dot) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let tag = get_part(parts, parts.len() - 1)
+    let out = "{ __enum: \"${v.enum_name}\", tag: \"$tag\""
+    let i: u64 = 0
+    for arg in args {
+        let name = field_name(v.fields.clone(), i)
+        let value = emit_expr(mut g, env, arg)
+        out.push(", ${name}: ${value}")
+        i = i + 1
+    }
+    out.push(" }")
+    .Some(out)
+}
+
+fn emit_method(mut g: Gen, env: Env, parts: Vec<str>, args: Vec<u32>) -> str {
+    let method = get_part(parts, parts.len() - 1)
+    let receiver: str = ""
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        if i > 0 {
+            receiver.push(".")
+        }
+        receiver.push(get_part(parts, i))
+        i = i + 1
+    }
+    let compiled_args: Vec<str> = []
+    for arg in args {
+        compiled_args.push(emit_expr(mut g, env, arg))
+    }
+    if method == "len" || method == "byte_len" {
+        return "${receiver}.length"
+    }
+    if method == "is_empty" {
+        return "(${receiver}.length === 0)"
+    }
+    if method == "clone" || method == "to_owned" {
+        return "structuredClone(${receiver})"
+    }
+    if method == "push" {
+        if compiled_args.len() == 1 {
+            return "${receiver}.push(${compiled_args[0]})"
+        }
+    }
+    if method == "contains" {
+        if compiled_args.len() == 1 {
+            return "${receiver}.includes(${compiled_args[0]})"
+        }
+    }
+    if method == "starts_with" {
+        if compiled_args.len() == 1 {
+            return "${receiver}.startsWith(${compiled_args[0]})"
+        }
+    }
+    if method == "ends_with" {
+        if compiled_args.len() == 1 {
+            return "${receiver}.endsWith(${compiled_args[0]})"
+        }
+    }
+    if method == "trim" {
+        return "${receiver}.trim()"
+    }
+    if method == "to_str" {
+        return "String(${receiver})"
+    }
+    add_diag(mut g, "method `$method` is not supported in client code")
+    "undefined"
+}
+
+fn emit_call(mut g: Gen, env: Env, callee: u32, args: Vec<u32>) -> str {
+    let name = match g.program.exprs.get_cloned(callee.to_u64()) {
+        .Some(n) => n,
+        .None => {
+            add_diag(mut g, "missing callee")
+            return "undefined"
+        }
+    }
+    match name {
+        .Name { parts, dot } => {
+            if parts.len() == 0 {
+                add_diag(mut g, "empty callee")
+                return "undefined"
+            }
+            if !dot && lookup_local(env, get_part(parts, 0)) && parts.len() >= 2 {
+                return emit_method(mut g, env, parts, args)
+            }
+            if emit_constructor(mut g, env, parts.clone(), dot, args.clone()) is .Some(code) {
+                return code
+            }
+            // A free function call. Namespaced calls use their final segment.
+            let fn_name = get_part(parts, parts.len() - 1)
+            if fn_name == "len" {
+                if args.len() == 1 {
+                    return "${emit_expr(mut g, env, args[0])}.length"
+                }
+            }
+            if fn_name == "clone" {
+                if args.len() == 1 {
+                    return "structuredClone(${emit_expr(mut g, env, args[0])})"
+                }
+            }
+            // Check that a user function exists. Built-ins are accepted for now.
+            let out: str = fn_name
+            out.push("(")
+            let i: u64 = 0
+            for arg in args {
+                if i > 0 {
+                    out.push(", ")
+                }
+                out.push(emit_expr(mut g, env, arg))
+                i = i + 1
+            }
+            out.push(")")
+            out
+        }
+        _ => {
+            add_diag(mut g, "calls must target a name")
+            "undefined"
+        }
+    }
+}
+
+fn emit_op(op: gothic.ast.BinOp) -> str {
+    match op {
+        .Add => "+"
+        .Sub => "-"
+        .Mul => "*"
+        .Div => "/"
+        .Rem => "%"
+        .Eq => "=="
+        .Ne => "!="
+        .Lt => "<"
+        .Le => "<="
+        .Gt => ">"
+        .Ge => ">="
+        .And => "&&"
+        .Or => "||"
+    }
+}
+
+fn emit_expr(mut g: Gen, env: Env, id: u32) -> str {
+    let expr = match g.program.exprs.get_cloned(id.to_u64()) {
+        .Some(e) => e,
+        .None => {
+            add_diag(mut g, "missing expression")
+            return "undefined"
+        }
+    }
+    match expr {
+        .Number { text } => trim_number(text),
+        .Bool { value } => if value { "true" } else { "false" },
+        .Text { text } => {
+            if text.contains("$$") {
+                add_diag(mut g, "string interpolation is not supported in client code yet")
+            }
+            js_string(text)
+        }
+        .Name { parts, dot } => emit_name(mut g, env, parts, dot),
+        .Record { parts, dot, fields } => emit_record(mut g, env, parts, dot, fields),
+        .Call { callee, args } => emit_call(mut g, env, callee, args),
+        .Binary { op, left, right } => {
+            let l = emit_expr(mut g, env, left)
+            let r = emit_expr(mut g, env, right)
+            if op == .Eq || op == .Ne {
+                let neg = if op == .Ne { "!" } else { "" }
+                return "${neg}__eq(${l}, ${r})"
+            }
+            "(${l} ${emit_op(op)} ${r})"
+        }
+        .Unary { op, value } => {
+            let v = emit_expr(mut g, env, value)
+            match op {
+                .Not => "(!${v})",
+                .Neg => "(-${v})",
+            }
+        }
+        .If { cond, then, otherwise } => {
+            let c = emit_expr(mut g, env, cond)
+            let t = emit_expr(mut g, env, then)
+            match otherwise {
+                .Some(other) => {
+                    let o = emit_expr(mut g, env, other)
+                    "(${c} ? ${t} : ${o})"
+                }
+                .None => "(${c} ? ${t} : undefined)",
+            }
+        }
+        .Match { value, arms } => emit_match(mut g, env, value, arms),
+        .Block { stmts, tail } => {
+            let out = "(() => {"
+            let inner = Env { names: env.names.clone() }
+            // Inner locals are declared in the generated block scope.
+            let inner_env = inner
+            for sid in stmts {
+                out.push(" ")
+                out.push(emit_stmt(mut g, inner_env.clone(), sid))
+            }
+            match tail {
+                .Some(t) => {
+                    let code = emit_expr(mut g, inner_env.clone(), t)
+                    out.push(" return ${code};")
+                }
+                .None => {}
+            }
+            out.push(" })()")
+            out
+        }
+        .List { items } => {
+            let out = "["
+            let i: u64 = 0
+            for item in items {
+                if i > 0 {
+                    out.push(", ")
+                }
+                out.push(emit_expr(mut g, env, item))
+                i = i + 1
+            }
+            out.push("]")
+            out
+        }
+    }
+}
+
+fn emit_pattern_cond(mut g: Gen, env: Env, pat_id: u32, value: str, mut out: str) {
+    let pat = match g.program.patterns.get_cloned(pat_id.to_u64()) {
+        .Some(p) => p,
+        .None => return,
+    }
+    match pat {
+        .Wild => {}
+        .Bind { name } => {
+            if !out.contains(name) {
+                // The caller emits declarations separately for simple bindings.
+            }
+        }
+        .Bool { value: value_bool } => {
+            let lit = if value_bool { "true" } else { "false" }
+            out.push(" && (${value} === ${lit})")
+        }
+        .Number { text } => {
+            out.push(" && (${value} === ${trim_number(text)})")
+        }
+        .Variant { parts, dot, fields } => {
+            let tag = get_part(parts, parts.len() - 1)
+            out.push(" && (${value} && ${value}.tag === \"$tag\")")
+            let variant = resolve_variant(g.program, parts, dot)
+            let field_names = match variant {
+                .Some(v) => v.fields,
+                .None => {
+                    add_diag(mut g, "unknown variant `${tag}` in pattern")
+                    []
+                }
+            }
+            let i: u64 = 0
+            for pf in fields {
+                let field = if pf.name.starts_with("_") {
+                    field_name(field_names.clone(), i)
+                } else {
+                    pf.name.clone()
+                }
+                i = i + 1
+                let access = "${value}.${field}"
+                emit_pattern_cond(mut g, env, pf.pattern, access, mut out)
+            }
+        }
+    }
+}
+
+fn emit_pattern_bindings(mut g: Gen, env: Env, pat_id: u32, value: str, mut out: str) {
+    let pat = match g.program.patterns.get_cloned(pat_id.to_u64()) {
+        .Some(p) => p,
+        .None => return,
+    }
+    match pat {
+        .Bind { name } => {
+            out.push(" const ${name} = ${value};")
+        }
+        .Variant { parts, dot, fields } => {
+            let variant = resolve_variant(g.program, parts, dot)
+            let field_names = match variant {
+                .Some(v) => v.fields,
+                .None => [],
+            }
+            let i: u64 = 0
+            for pf in fields {
+                let field = if pf.name.starts_with("_") {
+                    field_name(field_names.clone(), i)
+                } else {
+                    pf.name.clone()
+                }
+                i = i + 1
+                let access = "${value}.${field}"
+                emit_pattern_bindings(mut g, env.clone(), pf.pattern, access, mut out)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn emit_match(mut g: Gen, env: Env, value: u32, arms: Vec<u32>) -> str {
+    let subject = emit_expr(mut g, env.clone(), value)
+    let out = "(() => { const __v = ${subject};"
+    for arm_id in arms {
+        let arm = match g.program.arms.get_cloned(arm_id.to_u64()) {
+            .Some(a) => a,
+            .None => continue,
+        }
+        let cond = "(__v".clone()
+        emit_pattern_cond(mut g, env.clone(), arm.pattern, "__v".clone(), mut cond)
+        cond.push(")")
+        out.push(" if ${cond} {")
+        emit_pattern_bindings(mut g, env.clone(), arm.pattern, "__v".clone(), mut out)
+        if arm.guard is .Some(guard) {
+            let guard_code = emit_expr(mut g, env.clone(), guard)
+            out.push(" if (${guard_code}) {")
+            let body = emit_expr(mut g, env.clone(), arm.body)
+            out.push(" return ${body}; }")
+            out.push(" }")
+        } else {
+            let body = emit_expr(mut g, env.clone(), arm.body)
+            out.push(" return ${body}; }")
+        }
+    }
+    out.push(" throw new Error(\"non-exhaustive match\"); })()")
+    out
+}
+
+fn emit_stmt(mut g: Gen, env: Env, id: u32) -> str {
+    let stmt = match g.program.stmts.get_cloned(id.to_u64()) {
+        .Some(s) => s,
+        .None => return "",
+    }
+    match stmt {
+        .Let { name, value } => {
+            let code = emit_expr(mut g, env, value)
+            "let ${name} = ${code};"
+        }
+        .Assign { target, value } => {
+            let lhs = emit_expr(mut g, env.clone(), target)
+            let rhs = emit_expr(mut g, env, value)
+            "${lhs} = ${rhs};"
+        }
+        .Return { value } => match value {
+            .Some(v) => {
+                let code = emit_expr(mut g, env, v)
+                "return ${code};"
+            }
+            .None => "return;",
+        },
+        .Expr { value } => {
+            let code = emit_expr(mut g, env, value)
+            "${code};"
+        }
+    }
+}
+
+fn emit_function(mut g: Gen, f: gothic.ast.FnDecl) -> str {
+    let env = Env.empty()
+    let params: Vec<str> = []
+    for p in f.params {
+        env.names.push(p.clone())
+        params.push(p.clone())
+    }
+    let out = "export function ${f.name}(${std.text.join(params, ", ")}) {"
+    let block = match g.program.exprs.get_cloned(f.body.to_u64()) {
+        .Some(e) => e,
+        .None => {
+            add_diag(mut g, "missing function body")
+            return ""
+        }
+    }
+    match block {
+        .Block { stmts, tail } => {
+            // Copy local names into the body environment as declarations appear.
+            for sid in stmts {
+                if g.program.stmts.get_cloned(sid.to_u64()) is .Some(stmt) {
+                    match stmt {
+                        .Let { name, .. } => env.names.push(name),
+                        _ => {}
+                    }
+                }
+            }
+            for sid in stmts {
+                out.push(" ")
+                out.push(emit_stmt(mut g, env.clone(), sid))
+            }
+            match tail {
+                .Some(t) => {
+                    let code = emit_expr(mut g, env.clone(), t)
+                    out.push(" return ${code};")
+                }
+                .None => {}
+            }
+        }
+        _ => {}
+    }
+    out.push(" }")
+    out
+}
+
+fn prelude() -> str {
+    "const __eq = (a, b) => {\n  if (Object.is(a, b)) return true;\n  if (a === null || b === null || typeof a !== \"object\" || typeof b !== \"object\") return false;\n  if (Array.isArray(a) || Array.isArray(b)) {\n    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => __eq(x, b[i]));\n  }\n  const ak = Object.keys(a);\n  const bk = Object.keys(b);\n  return ak.length === bk.length && ak.every((k) => __eq(a[k], b[k]));\n};\n\n"
+}
+
+pub fn generate(move program: gothic.ast.Program) -> Generated {
+    let g = Gen { program: move program, diagnostics: [] }
+    let out = prelude()
+    for f in g.program.functions.clone() {
+        out.push(emit_function(mut g, f))
+        out.push("\n\n")
+    }
+    Generated { code: out, diagnostics: move g.diagnostics }
+}
+
+test "generates a pure update function" {
+    let parsed = gothic.parser.parse("namespace app\npub enum Msg { Inc, Add { n: i64 } }\npub struct Model { count: i64 }\npub fn update(m: Model, msg: Msg) -> Model {\n  match msg {\n    .Inc => Model { count: m.count + 1 },\n    .Add { n } => Model { count: m.count + n },\n  }\n}\n")
+    assert parsed.diagnostics.len() == 0
+    let generated = generate(move parsed.program)
+    assert generated.diagnostics.len() == 0
+    assert generated.code.contains("export function update(m, msg)")
+    assert generated.code.contains("tag === \"Inc\"")
+}
