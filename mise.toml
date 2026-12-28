@@ -1,0 +1,11 @@
+[tasks.check]
+description = "Type-check the Blood packages"
+run = "blood check"
+
+[tasks.test]
+description = "Run the Blood test suite"
+run = "blood test"
+
+[tasks.ci]
+description = "Run all checks"
+depends = ["check", "test"]

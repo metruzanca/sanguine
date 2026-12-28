@@ -1,5 +1,5 @@
 Package {
-    name: "gothic_blood"
+    name: "gothic"
     version: "0.1.0"
-    entry: "gothic_blood.main"
+    entry: "gothic.cli.main"
 }
