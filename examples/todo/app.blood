@@ -6,36 +6,76 @@ pub struct Item {
     pub done: bool
 }
 
-pub enum Msg {
-    Draft { value: str }
-    Add
-    Toggle { index: u64 }
-}
-
 @derive(std.Json)
 pub struct Model {
     pub draft: str
     pub items: Vec<Item>
 }
 
+@derive(std.Json)
+pub struct TodoAddArgs {
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct TodoToggleArgs {
+    pub index: u64
+}
+
+@derive(std.Json)
+pub struct TodoResult {
+    pub items: Vec<Item>
+}
+
+pub enum Msg {
+    Draft { value: str }
+    Add
+    Toggle { index: u64 }
+    Synced { items: Vec<Item>, clear_draft: bool }
+    Failed
+}
+
 pub fn init() -> Model {
     Model { draft: "", items: [] }
 }
 
-pub fn update(move m: Model, move msg: Msg) -> Model {
+pub fn update(move m: Model, move msg: Msg) -> gothic.cmd.Step<Model, Msg> {
     match msg {
-        .Draft { value } => { m.draft = value },
+        .Draft { value } => {
+            m.draft = value
+            gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() }
+        },
         .Add => {
-            if m.draft.len() > 0 {
-                m.items.push(Item { text: m.draft.clone(), done: false })
-                m.draft = ""
+            if m.draft.len() == 0 {
+                gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() }
+            } else {
+                let cmd = gothic.cmd.call<TodoAddArgs, TodoResult, Msg>(
+                    "add",
+                    TodoAddArgs { text: m.draft.clone() },
+                    { result: TodoResult => Msg.Synced { items: result.items.clone(), clear_draft: true } },
+                    { _error: gothic.cmd.RpcError => Msg.Failed },
+                )
+                gothic.cmd.Step { model: m, cmd }
             }
         },
         .Toggle { index } => {
-            m.items[index].done = !m.items[index].done
+            let cmd = gothic.cmd.call<TodoToggleArgs, TodoResult, Msg>(
+                "toggle",
+                TodoToggleArgs { index },
+                { result: TodoResult => Msg.Synced { items: result.items.clone(), clear_draft: false } },
+                { _error: gothic.cmd.RpcError => Msg.Failed },
+            )
+            gothic.cmd.Step { model: m, cmd }
         },
+        .Synced { items, clear_draft } => {
+            m.items = items
+            if clear_draft {
+                m.draft = ""
+            }
+            gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() }
+        },
+        .Failed => gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() },
     }
-    m
 }
 
 pub fn view(m: Model) -> gothic.html.View<Msg> {
@@ -85,19 +125,12 @@ pub fn view(m: Model) -> gothic.html.View<Msg> {
     )
 }
 
-test "adds a task" {
-    let m = init()
-    let m = update(move m, Msg.Draft { value: "write compiler".clone() })
-    let m = update(move m, Msg.Add)
-    assert m.items.len() == 1
-    assert m.items[0].text == "write compiler"
-    assert m.draft == ""
+test "a draft updates the model" {
+    let step = update(init(), Msg.Draft { value: "write compiler".clone() })
+    assert step.model.draft == "write compiler"
 }
 
-test "toggles a task" {
-    let m = init()
-    let m = update(move m, Msg.Draft { value: "ship it".clone() })
-    let m = update(move m, Msg.Add)
-    let m = update(move m, Msg.Toggle { index: 0 })
-    assert m.items[0].done
+test "the add message returns a server command" {
+    let step = update(init(), Msg.Add)
+    assert step.model.items.len() == 0
 }

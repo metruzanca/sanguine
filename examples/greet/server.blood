@@ -1,16 +1,28 @@
 namespace greet
 
+fn page_route() -> gothic.server.Route {
+    let model = init()
+    gothic.server.Route {
+        title: "Gothic procedure".clone(),
+        module_path: "/assets/app.js".clone(),
+        initial_json: std.json.encode(model),
+        body_html: gothic.html.render(view(model)),
+    }
+}
+
 pub fn main() fails { std.os.Errno, std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc } {
-        let model = init()
-        let state = std.json.encode(model)
         let options = gothic.server.ServerOptions {
             port: 8082
-            title: "Gothic procedure"
-            app_path: "/assets/app.js"
-            runtime_path: "/assets/runtime.js"
-            asset_dir: "examples/greet/dist"
+            title: "Gothic procedure".clone()
+            app_path: "/assets/app.js".clone()
+            runtime_path: "/assets/runtime.js".clone()
+            asset_dir: "examples/greet/dist".clone()
         }
-        gothic.server.serve(options, model, state, { m => view(m) }, handle_rpc)?
+        gothic.server.serve(
+            options,
+            { path => if path == "/" { .Some(page_route()) } else { .None } },
+            { name, body => handle_rpc(name, body) },
+        )?
     }
 }

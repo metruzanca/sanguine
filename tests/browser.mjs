@@ -136,28 +136,54 @@ function test(name, fn) {
   tests.push([name, fn]);
 }
 
-test("counter hydrates and handles clicks", async () => {
+test("counter persists through a procedure and server rendering", async () => {
   await withPage("http://127.0.0.1:8080/", async (evaluate) => {
-    const result = await evaluate(`(() => {
+    const result = await evaluate(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const before = document.querySelector('p').textContent;
       const hydrated = document.getElementById('app').getAttribute('data-gothic-hydrated');
       document.querySelector('[aria-label="increment"]').click();
-      document.querySelector('[aria-label="increment"]').click();
-      document.querySelector('[aria-label="decrement"]').click();
-      return { before, after: document.querySelector('p').textContent, hydrated };
+      const deadline = Date.now() + 3000;
+      let serverCount = null;
+      while (Date.now() < deadline) {
+        const html = await (await fetch('/')).text();
+        const match = html.match(/<p>([^<]*)<\\/p>/);
+        serverCount = match ? match[1] : null;
+        if (serverCount === '1') break;
+        await sleep(25);
+      }
+      while (Date.now() < deadline && document.querySelector('p').textContent !== '1') await sleep(25);
+      return { before, after: document.querySelector('p').textContent, hydrated, serverCount };
     })()`);
-    assert.deepEqual(result, { before: "0", after: "1", hydrated: "true" });
+    assert.deepEqual(result, { before: "0", after: "1", hydrated: "true", serverCount: "1" });
+  });
+
+  const html = await (await fetch("http://127.0.0.1:8080/")).text();
+  assert.match(html, /<p>1<\/p>/);
+  assert.match(html, /"count":1/);
+
+  await withPage("http://127.0.0.1:8080/", async (evaluate) => {
+    const result = await evaluate(`({
+      hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+      count: document.querySelector('p').textContent,
+    })`);
+    assert.deepEqual(result, { hydrated: "true", count: "1" });
   });
 });
 
-test("todo hydrates, adds, toggles and updates its list", async () => {
+test("todo stores tasks on the server and hydrates the rendered list", async () => {
   await withPage("http://127.0.0.1:8081/", async (evaluate) => {
-    const result = await evaluate(`(() => {
+    const result = await evaluate(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const input = document.querySelector('input');
       input.value = 'write compiler';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('.composer button').click();
+      let deadline = Date.now() + 3000;
+      while (Date.now() < deadline && !document.querySelector('.items li')) await sleep(25);
       document.querySelector('.items button').click();
+      deadline = Date.now() + 3000;
+      while (Date.now() < deadline && !document.querySelector('.state')?.textContent.includes('done')) await sleep(25);
       return {
         hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
         text: document.querySelector('.items li').textContent,
@@ -170,6 +196,20 @@ test("todo hydrates, adds, toggles and updates its list", async () => {
     assert.match(result.text, /done/);
     assert.equal(result.empty, false);
     assert.equal(result.draft, "");
+  });
+
+  const html = await (await fetch("http://127.0.0.1:8081/")).text();
+  assert.match(html, /<span>write compiler<\/span>/);
+  assert.match(html, /"done":true/);
+
+  await withPage("http://127.0.0.1:8081/", async (evaluate) => {
+    const result = await evaluate(`({
+      hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+      text: document.querySelector('.items li').textContent,
+    })`);
+    assert.equal(result.hydrated, "true");
+    assert.match(result.text, /write compiler/);
+    assert.match(result.text, /done/);
   });
 });
 
@@ -195,10 +235,17 @@ test("greet calls a typed blood procedure", async () => {
 
 test("each route loads only its own client entry", async () => {
   await withPage("http://127.0.0.1:8083/", async (evaluate) => {
-    const result = await evaluate(`(() => {
+    const result = await evaluate(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const buttons = document.querySelectorAll('main.counter button');
       buttons[1].click();
       buttons[1].click();
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        const html = await (await fetch('/')).text();
+        if (html.includes('<p>2</p>')) break;
+        await sleep(25);
+      }
       return {
         hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
         count: document.querySelector('p').textContent,
@@ -219,11 +266,14 @@ test("each route loads only its own client entry", async () => {
   });
 
   await withPage("http://127.0.0.1:8083/tasks", async (evaluate) => {
-    const result = await evaluate(`(() => {
+    const result = await evaluate(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const input = document.querySelector('input');
       input.value = 'split the bundle';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('.composer button').click();
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline && !document.querySelector('.items li span')) await sleep(25);
       return {
         hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
         task: document.querySelector('.items li span').textContent,

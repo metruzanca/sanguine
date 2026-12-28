@@ -51,12 +51,17 @@ All example servers bind to `0.0.0.0`.
   branches, events, command lifetimes and JSON procedure calls. It is plain
   JavaScript because it is the browser runtime generated code calls, not
   application logic.
-- `examples/counter`: model, update and view in Blood.
-- `examples/todo`: inputs, conditionals and a dynamic list.
+- `examples/counter`: a server-owned counter. Increment and decrement commands
+  update the `CounterStore` service, and every page request renders its current
+  value.
+- `examples/todo`: tasks stored in the `TodoStore` service. Inputs and lists stay
+  interactive in the browser, while add and toggle commands persist on the
+  server and the next page request renders the saved list.
 - `examples/greet`: a typed request and response sent to a Blood procedure with
   `gothic.cmd.call`.
-- `examples/site`: two routes, each with its own client entry module, showing
-  route-level code splitting.
+- `examples/site`: two routes, each with its own client entry module. The pages
+  reuse the counter and todo state services and their client modules, showing
+  route-level code splitting with the same server-backed apps.
 
 ## A view in Blood, a binding in JavaScript
 
@@ -105,6 +110,47 @@ nodes. If the shape does not match, it reports a hydration warning and falls bac
 to a fresh client mount. The app root records `data-gothic-hydrated="true"` or
 `"false"` so the browser checks can verify which path ran.
 
+## Server state and real SSR
+
+The page renderer runs on every request. `server.blood` receives a render
+closure and calls it with the request path. That closure reads the application's
+current state and returns a `gothic.server.Route`: the title, client module,
+initial JSON and freshly rendered body HTML.
+
+Counter and todo keep their authoritative data in Blood services backed by
+`std.sync.Shared<std.sync.Mutex<...>>`:
+
+```blood
+service TodoStore {
+    fn snapshot() -> TodoResult
+    fn add(text: str) -> TodoResult
+    fn toggle(index: u64) -> TodoResult
+}
+
+layer TodoStore.Live: TodoStore {
+    let state: std.sync.Shared<std.sync.Mutex<TodoResult>> =
+        std.sync.Shared.new_mutex(TodoResult { items: [] })
+
+    fn add(text: str) -> TodoResult {
+        std.sync.Shared.with_mutex(state, { mut s => {
+            s.items.push(Item { text: text.clone(), done: false })
+            s.clone()
+        } })
+    }
+}
+```
+
+The RPC handler mutates the same service. A browser command calls it, receives
+the new state as a message, and updates the client. A later `GET /` runs the
+process again, reads the service, renders the tasks into the HTML, and embeds
+matching initial JSON. The browser then hydrates that populated list. The browser
+tests verify both halves by checking the RPC response, fetching the next server
+HTML, and opening a fresh page against the persisted state.
+
+The site example uses the same two services behind two routes. `/` renders the
+counter state and loads `counter.js`; `/tasks` renders the todo state and loads
+`todo.js`.
+
 ## Commands and procedures
 
 Updates are ordinary Blood functions. They can return a model directly, or a
@@ -124,9 +170,10 @@ name fails `blood check` or JSON decoding.
 
 `examples/site` registers two routes in `server.blood`. Each route names one
 client module. `/` loads only `counter.js` and the shared `runtime.js`.
-`/tasks` loads only `todo.js` and the shared runtime. The headless browser test
-asserts the requested asset names and also checks that no `.wasm` request is
-made.
+`/tasks` loads only `todo.js` and the shared runtime. Both are the counter and
+todo client modules built from their own Blood sources, served under different
+names. The headless browser test asserts the requested asset names and also
+checks that no `.wasm` request is made.
 
 ## Scope and limits
 

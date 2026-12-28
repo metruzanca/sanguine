@@ -1,16 +1,57 @@
 namespace counter
 
-pub fn main() fails { std.os.Errno, std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc } {
-    let model = init()
-    let state = std.json.encode(model)
-    let options = gothic.server.ServerOptions {
-        port: 8080
-        title: "Gothic counter"
-        app_path: "/assets/app.js"
-        runtime_path: "/assets/runtime.js"
-        asset_dir: "examples/counter/dist"
+pub service CounterStore {
+    fn snapshot() -> Model
+    fn change(delta: i64) -> Model
+}
+
+pub layer CounterStore.Live: CounterStore {
+    let state: std.sync.Shared<std.sync.Mutex<Model>> = std.sync.Shared.new_mutex(Model { count: 0 })
+
+    fn snapshot() -> Model {
+        std.sync.Shared.with_mutex(state, { m => m.clone() })
     }
-    gothic.server.serve(options, model, state, { m => view(m) }, { _name, _body => "{\"error\":{\"message\":\"no procedures\"}}" })?
+
+    fn change(delta: i64) -> Model {
+        std.sync.Shared.with_mutex(state, { mut m => {
+            m.count = m.count + delta
+            m.clone()
+        } })
+    }
+}
+
+pub fn route(module_path: str) -> gothic.server.Route needs { CounterStore } {
+    let model = CounterStore.snapshot()
+    gothic.server.Route {
+        title: "Gothic counter".clone(),
+        module_path: module_path.clone(),
+        initial_json: std.json.encode(model),
+        body_html: gothic.html.render(view(model)),
+    }
+}
+
+pub fn handle_rpc(name: str, body: str) -> str needs { CounterStore } {
+    if name == "change" {
+        let args = std.json.decode<ChangeArgs>(body) ?? ChangeArgs { delta: 0 }
+        let next = CounterStore.change(args.delta)
+        return "{\"result\":${std.json.encode(ChangeResult { count: next.count })}}"
+    }
+    "{\"error\":{\"message\":\"unknown procedure\"}}"
+}
+
+pub fn main() fails { std.os.Errno, std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, CounterStore.Live } {
+        let options = gothic.server.ServerOptions {
+            port: 8080
+            title: "Gothic counter"
+            app_path: "/assets/app.js"
+            runtime_path: "/assets/runtime.js"
+            asset_dir: "examples/counter/dist"
+        }
+        gothic.server.serve(
+            options,
+            { path => if path == "/" { .Some(route("/assets/app.js")) } else { .None } },
+            { name, body => handle_rpc(name, body) },
+        )?
     }
 }

@@ -1,24 +1,59 @@
 namespace counter
 
-@derive(Copy, Eq)
+@derive(std.Json)
+pub struct Model {
+    pub count: i64
+}
+
 pub enum Msg {
     Inc
     Dec
+    Synced { count: i64 }
+    Failed
 }
 
 @derive(std.Json)
-pub struct Model {
-    count: i64
+pub struct ChangeArgs {
+    pub delta: i64
+}
+
+@derive(std.Json)
+pub struct ChangeResult {
+    pub count: i64
 }
 
 pub fn init() -> Model {
     Model { count: 0 }
 }
 
-pub fn update(m: Model, msg: Msg) -> Model {
+pub fn update(m: Model, move msg: Msg) -> gothic.cmd.Step<Model, Msg> {
     match msg {
-        .Inc => Model { count: m.count + 1 },
-        .Dec => Model { count: m.count - 1 },
+        .Inc => gothic.cmd.Step {
+            model: Model { count: m.count + 1 },
+            cmd: gothic.cmd.call<ChangeArgs, ChangeResult, Msg>(
+                "change",
+                ChangeArgs { delta: 1 },
+                { result: ChangeResult => Msg.Synced { count: result.count } },
+                { _error: gothic.cmd.RpcError => Msg.Failed },
+            ),
+        },
+        .Dec => gothic.cmd.Step {
+            model: Model { count: m.count - 1 },
+            cmd: gothic.cmd.call<ChangeArgs, ChangeResult, Msg>(
+                "change",
+                ChangeArgs { delta: -1 },
+                { result: ChangeResult => Msg.Synced { count: result.count } },
+                { _error: gothic.cmd.RpcError => Msg.Failed },
+            ),
+        },
+        .Synced { count } => gothic.cmd.Step {
+            model: Model { count },
+            cmd: gothic.cmd.none<Msg>(),
+        },
+        .Failed => gothic.cmd.Step {
+            model: Model { count: m.count },
+            cmd: gothic.cmd.none<Msg>(),
+        },
     }
 }
 
@@ -41,9 +76,9 @@ pub fn view(m: Model) -> gothic.html.View<Msg> {
     )
 }
 
-test "updates the count" {
-    let m = update(init(), Msg.Inc)
-    assert m.count == 1
+test "updates the count optimistically" {
+    let step = update(init(), Msg.Inc)
+    assert step.model.count == 1
 }
 
 test "renders the shell" {

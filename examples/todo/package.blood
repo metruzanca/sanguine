@@ -1,6 +1,7 @@
 Package {
     name: "todo"
     version: "0.1.0"
+    entry: "todo.main"
     ffi: Ffi {}
     deps: [
         Dep { name: "gothic", source: .Path { path: "../.." }, allow_ffi: true }

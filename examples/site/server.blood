@@ -1,31 +1,17 @@
 namespace site
 
-fn counter_page() -> gothic.server.Route {
-    let model = site.counter.init()
-    let state = std.json.encode(model)
-    gothic.server.Route {
-        path: "/".clone(),
-        title: "Gothic counter".clone(),
-        module_path: "/assets/counter.js".clone(),
-        initial_json: state,
-        body_html: gothic.html.render(site.counter.view(model)),
+fn handle_rpc(name: str, body: str) -> str needs { counter.CounterStore, todo.TodoStore } {
+    if name == "change" {
+        return counter.handle_rpc(name, body)
     }
-}
-
-fn todo_page() -> gothic.server.Route {
-    let model = site.todo.init()
-    let state = std.json.encode(model)
-    gothic.server.Route {
-        path: "/tasks".clone(),
-        title: "Gothic tasks".clone(),
-        module_path: "/assets/todo.js".clone(),
-        initial_json: state,
-        body_html: gothic.html.render(site.todo.view(model)),
+    if name == "add" || name == "toggle" {
+        return todo.handle_rpc(name, body)
     }
+    "{\"error\":{\"message\":\"unknown procedure\"}}"
 }
 
 pub fn main() fails { std.os.Errno, std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, counter.CounterStore.Live, todo.TodoStore.Live } {
         let options = gothic.server.ServerOptions {
             port: 8083
             title: "Gothic site".clone()
@@ -33,7 +19,18 @@ pub fn main() fails { std.os.Errno, std.sys.IoError } {
             runtime_path: "/assets/runtime.js".clone()
             asset_dir: "examples/site/dist".clone()
         }
-        let routes: Vec<gothic.server.Route> = [counter_page(), todo_page()]
-        gothic.server.serve_routes(options, routes, { _name, _body => "{\"error\":{\"message\":\"no procedures\"}}" })?
+        gothic.server.serve(
+            options,
+            { path =>
+                if path == "/" {
+                    .Some(counter.route("/assets/counter.js"))
+                } else if path == "/tasks" {
+                    .Some(todo.route("/assets/todo.js"))
+                } else {
+                    .None
+                }
+            },
+            { name, body => handle_rpc(name, body) },
+        )?
     }
 }

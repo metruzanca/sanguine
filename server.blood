@@ -9,7 +9,6 @@ pub struct ServerOptions {
 }
 
 pub struct Route {
-    pub path: str
     pub title: str
     pub module_path: str
     pub initial_json: str
@@ -64,7 +63,7 @@ fn document(title: str, module_path: str, state_json: str, body: str) -> str {
 fn handle(
     fd: std.os.Fd,
     options: ServerOptions,
-    routes: Vec<Route>,
+    render: (str) -> Option<Route>,
     rpc: (str, str) -> str,
 ) needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError } {
     let buf = [0u8; 16384]
@@ -90,14 +89,6 @@ fn handle(
         send_text(fd, 200, "application/json; charset=utf-8", reply)
         return
     }
-    if method == "GET" {
-        for route in routes {
-            if route.path == path {
-                send_text(fd, 200, "text/html; charset=utf-8", document(route.title.clone(), route.module_path.clone(), route.initial_json.clone(), route.body_html.clone()))
-                return
-            }
-        }
-    }
     if path.starts_with("/assets/") {
         let name = path["/assets/".len()..].clone()
         if !safe_asset_name(name.clone()) {
@@ -120,12 +111,21 @@ fn handle(
         send_response(fd, 200, content_type, bytes.view_of())
         return
     }
+    if method == "GET" {
+        match render(path.clone()) {
+            .Some(route) => {
+                send_text(fd, 200, "text/html; charset=utf-8", document(route.title.clone(), route.module_path.clone(), route.initial_json.clone(), route.body_html.clone()))
+                return
+            }
+            .None => {}
+        }
+    }
     send_text(fd, 404, "text/plain; charset=utf-8", "not found")
 }
 
-pub fn serve_routes(
+pub fn serve(
     options: ServerOptions,
-    routes: Vec<Route>,
+    render: (str) -> Option<Route>,
     rpc: (str, str) -> str,
 ) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
     let listener = std.os.tcp_listen(0u32, options.port, 128)?
@@ -133,28 +133,11 @@ pub fn serve_routes(
     while true {
         match try std.os.accept(listener) {
             .Ok(fd) => {
-                handle(fd, options.clone(), routes.clone(), rpc) ?? ()
+                handle(fd, options.clone(), render, rpc) ?? ()
                 std.os.close_quiet(move fd)
             }
             .Err(_) => {}
         }
     }
     std.os.close(move listener)?
-}
-
-pub fn serve<Model, Msg>(
-    options: ServerOptions,
-    model: Model,
-    state_json: str,
-    view: (Model) -> gothic.html.View<Msg>,
-    rpc: (str, str) -> str,
-) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
-    let route = Route {
-        path: "/".clone(),
-        title: options.title.clone(),
-        module_path: options.app_path.clone(),
-        initial_json: state_json.clone(),
-        body_html: gothic.html.render(view(model)),
-    }
-    serve_routes(options, [route], rpc)?
 }
