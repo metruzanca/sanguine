@@ -1,0 +1,13 @@
+namespace gothic_blood
+
+pub fn greet() -> str {
+    "hello from gothic_blood\n"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(greet())?
+}
+
+test "greets" {
+    assert greet() == "hello from gothic_blood\n"
+}
