@@ -16,6 +16,7 @@ pub enum View<Msg> {
     Element { tag: str, attrs: Vec<Attr<Msg>>, children: Vec<View<Msg>> }
     Branch { cond: bool, then_children: Vec<View<Msg>>, else_children: Vec<View<Msg>> }
     Fragment { children: Vec<View<Msg>> }
+    List { children: Vec<View<Msg>> }
 }
 
 pub fn text<Msg>(value: str) -> View<Msg> {
@@ -45,7 +46,7 @@ pub fn each<T, Msg>(items: Vec<T>, render: (T, u64) -> View<Msg>) -> View<Msg> {
         children.push(render(item, i))
         i = i + 1
     }
-    View.Fragment { children }
+    View.List { children }
 }
 
 pub fn element<Msg>(move tag: str, move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
@@ -160,20 +161,33 @@ fn render_view<Msg>(view: View<Msg>, mut out: str) {
             out.push("</${tag}>")
         }
         .Branch { cond, then_children, else_children } => {
+            out.push("<!--g:if-->")
             if cond {
+                out.push("<!--g:if:then-->")
                 for child in then_children {
                     render_view(child, mut out)
                 }
             } else {
+                out.push("<!--g:if:else-->")
                 for child in else_children {
                     render_view(child, mut out)
                 }
             }
+            out.push("<!--g:if:end-->")
         }
         .Fragment { children } => {
             for child in children {
                 render_view(child, mut out)
             }
+        }
+        .List { children } => {
+            out.push("<!--g:each-->")
+            for child in children {
+                out.push("<!--g:row-->")
+                render_view(child, mut out)
+                out.push("<!--g:row:end-->")
+            }
+            out.push("<!--g:each:end-->")
         }
     }
 }
