@@ -1,0 +1,90 @@
+namespace site.todo
+
+@derive(std.Json)
+pub struct Item {
+    pub text: str
+    pub done: bool
+}
+
+@derive(std.Json)
+pub struct Model {
+    pub draft: str
+    pub items: Vec<Item>
+}
+
+pub enum Msg {
+    Draft { value: str }
+    Add
+    Toggle { index: u64 }
+}
+
+pub fn init() -> Model {
+    Model { draft: "", items: [] }
+}
+
+pub fn update(move m: Model, move msg: Msg) -> Model {
+    match msg {
+        .Draft { value } => { m.draft = value },
+        .Add => {
+            if m.draft.len() > 0 {
+                m.items.push(Item { text: m.draft.clone(), done: false })
+                m.draft = ""
+            }
+        },
+        .Toggle { index } => {
+            m.items[index].done = !m.items[index].done
+        },
+    }
+    m
+}
+
+pub fn view(m: Model) -> gothic.html.View<Msg> {
+    gothic.html.main(
+        [gothic.html.class("todo")],
+        [
+            gothic.html.nav([], [
+                gothic.html.a([gothic.html.attr("href", "/")], [gothic.html.text("Counter")]),
+                gothic.html.a([gothic.html.attr("href", "/tasks")], [gothic.html.text("Tasks")]),
+            ]),
+            gothic.html.h1([], [gothic.html.text("Gothic tasks")]),
+            gothic.html.div(
+                [gothic.html.class("composer")],
+                [
+                    gothic.html.input([
+                        gothic.html.attr("placeholder", "What needs doing?"),
+                        gothic.html.attr("value", m.draft),
+                        gothic.html.on_input({ e => Msg.Draft { value: e.value.clone() } }),
+                    ]),
+                    gothic.html.button([gothic.html.on_click(Msg.Add)], [gothic.html.text("Add")]),
+                ],
+            ),
+            gothic.html.if_(
+                m.items.len() == 0,
+                [gothic.html.p([gothic.html.class("empty")], [gothic.html.text("Nothing yet.")])],
+                [],
+            ),
+            gothic.html.ul(
+                [gothic.html.class("items")],
+                [
+                    gothic.html.each(m.items, { item: Item, i: u64 =>
+                        gothic.html.li(
+                            [],
+                            [
+                                gothic.html.span([], [gothic.html.text(item.text)]),
+                                gothic.html.if_(
+                                    item.done,
+                                    [gothic.html.span([gothic.html.class("state")], [gothic.html.text(" done")])],
+                                    [gothic.html.span([gothic.html.class("state")], [gothic.html.text(" open")])],
+                                ),
+                                gothic.html.button(
+                                    [gothic.html.on_click(Msg.Toggle { index: i })],
+                                    [gothic.html.text("toggle")],
+                                ),
+                            ],
+                        )
+                    }),
+                ],
+            ),
+        ],
+    )
+}

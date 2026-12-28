@@ -56,6 +56,15 @@ pub fn div<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> Vi
     View.Element { tag: "div".clone(), attrs, children }
 }
 
+
+pub fn nav<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
+    View.Element { tag: "nav".clone(), attrs, children }
+}
+
+pub fn a<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
+    View.Element { tag: "a".clone(), attrs, children }
+}
+
 pub fn main<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
     View.Element { tag: "main".clone(), attrs, children }
 }
