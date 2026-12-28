@@ -1,0 +1,1006 @@
+namespace gothic.parser
+
+pub struct Diagnostic {
+    pub line: u32
+    pub col: u32
+    pub message: str
+}
+
+pub struct ParseResult {
+    pub program: gothic.ast.Program
+    pub diagnostics: Vec<Diagnostic>
+}
+
+struct Parser {
+    src: str
+    tokens: Vec<gothic.lexer.Token>
+    pos: u64
+    program: gothic.ast.Program
+    diagnostics: Vec<Diagnostic>
+}
+
+fn token_is(src: str, tok: gothic.lexer.Token, text: str) -> bool {
+    src[tok.start..tok.end] == text
+}
+
+fn at(p: Parser, kind: gothic.lexer.Kind) -> bool {
+    p.tokens[p.pos].kind == kind
+}
+
+fn at_word(p: Parser, word: str) -> bool {
+    p.tokens[p.pos].kind == .Ident && token_is(p.src, p.tokens[p.pos], word)
+}
+
+fn current(p: Parser) -> gothic.lexer.Token {
+    p.tokens[p.pos]
+}
+
+fn bump(mut p: Parser) -> gothic.lexer.Token {
+    let tok = p.tokens[p.pos]
+    if tok.kind != .Eof {
+        p.pos = p.pos + 1
+    }
+    tok
+}
+
+fn diag(mut p: Parser, message: str) {
+    let tok = p.tokens[p.pos]
+    p.diagnostics.push(Diagnostic { line: tok.line, col: tok.col, message: message.clone() })
+}
+
+fn expect_kind(mut p: Parser, kind: gothic.lexer.Kind, what: str) -> bool {
+    if at(p, kind) {
+        bump(mut p)
+        true
+    } else {
+        diag(mut p, "expected ${what}")
+        false
+    }
+}
+
+fn expect_word(mut p: Parser, word: str) -> bool {
+    if at_word(p, word) {
+        bump(mut p)
+        true
+    } else {
+        diag(mut p, "expected ${word}")
+        false
+    }
+}
+
+fn take_ident(mut p: Parser) -> Option<str> {
+    if p.tokens[p.pos].kind == .Ident {
+        let tok = bump(mut p)
+        .Some(gothic.lexer.token_text(p.src, tok))
+    } else {
+        .None
+    }
+}
+
+fn add_expr(mut p: Parser, move expr: gothic.ast.Expr) -> u32 {
+    let id = p.program.exprs.len().to_u32()
+    p.program.exprs.push(move expr)
+    id
+}
+
+fn add_stmt(mut p: Parser, move stmt: gothic.ast.Stmt) -> u32 {
+    let id = p.program.stmts.len().to_u32()
+    p.program.stmts.push(move stmt)
+    id
+}
+
+fn add_pattern(mut p: Parser, move pat: gothic.ast.Pattern) -> u32 {
+    let id = p.program.patterns.len().to_u32()
+    p.program.patterns.push(move pat)
+    id
+}
+
+fn add_arm(mut p: Parser, move arm: gothic.ast.MatchArm) -> u32 {
+    let id = p.program.arms.len().to_u32()
+    p.program.arms.push(move arm)
+    id
+}
+
+fn missing_expr(mut p: Parser) -> u32 {
+    add_expr(mut p, move gothic.ast.Expr.Number { text: "0" })
+}
+
+fn skip_balanced(mut p: Parser, open: gothic.lexer.Kind, close: gothic.lexer.Kind) {
+    if !at(p, open) {
+        return
+    }
+    bump(mut p)
+    let depth: u64 = 1
+    while depth > 0 && !at(p, .Eof) {
+        let tok = bump(mut p)
+        if tok.kind == open {
+            depth = depth + 1
+        } else if tok.kind == close {
+            depth = depth - 1
+        }
+    }
+}
+
+fn skip_attribute(mut p: Parser) {
+    bump(mut p) // @
+    if at(p, .Ident) {
+        bump(mut p)
+        // A dotted attribute name.
+        while at(p, .Dot) {
+            bump(mut p)
+            if at(p, .Ident) {
+                bump(mut p)
+            }
+        }
+    }
+    if at(p, .LParen) {
+        skip_balanced(mut p, .LParen, .RParen)
+    }
+}
+
+fn skip_type(mut p: Parser) {
+    let parens: u64 = 0
+    let brackets: u64 = 0
+    let angles: u64 = 0
+    while !at(p, .Eof) {
+        let kind = p.tokens[p.pos].kind
+        if parens == 0 && brackets == 0 && angles == 0 {
+            if kind == .Comma || kind == .RParen || kind == .RBrace || kind == .Eq || kind == .LBrace {
+                return
+            }
+        }
+        match kind {
+            .LParen => parens = parens + 1
+            .RParen => {
+                if parens == 0 {
+                    return
+                }
+                parens = parens - 1
+            }
+            .LBracket => brackets = brackets + 1
+            .RBracket => {
+                if brackets > 0 {
+                    brackets = brackets - 1
+                }
+            }
+            .Lt => angles = angles + 1
+            .Gt => {
+                if angles > 0 {
+                    angles = angles - 1
+                }
+            }
+            _ => {}
+        }
+        bump(mut p)
+    }
+}
+
+fn skip_until_comma_or_close(mut p: Parser) {
+    let parens: u64 = 0
+    let brackets: u64 = 0
+    let braces: u64 = 0
+    while !at(p, .Eof) {
+        let kind = p.tokens[p.pos].kind
+        if parens == 0 && brackets == 0 && braces == 0 {
+            if kind == .Comma || kind == .RParen || kind == .RBrace {
+                return
+            }
+        }
+        match kind {
+            .LParen => parens = parens + 1
+            .RParen => {
+                if parens > 0 {
+                    parens = parens - 1
+                }
+            }
+            .LBracket => brackets = brackets + 1
+            .RBracket => {
+                if brackets > 0 {
+                    brackets = brackets - 1
+                }
+            }
+            .LBrace => braces = braces + 1
+            .RBrace => {
+                if braces > 0 {
+                    braces = braces - 1
+                }
+            }
+            _ => {}
+        }
+        bump(mut p)
+    }
+}
+
+fn parse_field_names(mut p: Parser, close: gothic.lexer.Kind) -> Vec<str> {
+    let fields: Vec<str> = []
+    while !at(p, close) && !at(p, .Eof) {
+        if at(p, .Comma) {
+            bump(mut p)
+            continue
+        }
+        if at_word(p, "pub") || at_word(p, "priv") {
+            bump(mut p)
+        }
+        let name = match take_ident(mut p) {
+            .Some(n) => n,
+            .None => {
+                diag(mut p, "expected a field name")
+                skip_until_comma_or_close(mut p)
+                if at(p, .Comma) {
+                    bump(mut p)
+                }
+                continue
+            }
+        }
+        if at(p, .Colon) {
+            bump(mut p)
+            skip_type(mut p)
+        }
+        if at(p, .Eq) {
+            bump(mut p)
+            skip_until_comma_or_close(mut p)
+        }
+        fields.push(move name)
+        if at(p, .Comma) {
+            bump(mut p)
+        }
+    }
+    expect_kind(mut p, close, "the end of the field list")
+    fields
+}
+
+fn parse_struct(mut p: Parser) {
+    bump(mut p) // struct
+    let name = match take_ident(mut p) {
+        .Some(n) => n,
+        .None => {
+            diag(mut p, "expected a struct name")
+            return
+        }
+    }
+    if !expect_kind(mut p, .LBrace, "`{`") {
+        return
+    }
+    let fields = parse_field_names(mut p, .RBrace)
+    p.program.structs.push(gothic.ast.StructDecl { name: move name, fields: move fields })
+}
+
+fn parse_enum(mut p: Parser) {
+    bump(mut p) // enum
+    let name = match take_ident(mut p) {
+        .Some(n) => n,
+        .None => {
+            diag(mut p, "expected an enum name")
+            return
+        }
+    }
+    if !expect_kind(mut p, .LBrace, "`{`") {
+        return
+    }
+    let variants: Vec<gothic.ast.VariantDecl> = []
+    while !at(p, .RBrace) && !at(p, .Eof) {
+        if at(p, .Comma) {
+            bump(mut p)
+            continue
+        }
+        let variant_name = match take_ident(mut p) {
+            .Some(n) => n,
+            .None => {
+                diag(mut p, "expected an enum variant")
+                skip_until_comma_or_close(mut p)
+                if at(p, .Comma) {
+                    bump(mut p)
+                }
+                continue
+            }
+        }
+        if at(p, .LParen) {
+            bump(mut p)
+            let fields: Vec<str> = []
+            let index: u64 = 0
+            while !at(p, .RParen) && !at(p, .Eof) {
+                if at(p, .Comma) {
+                    bump(mut p)
+                    continue
+                }
+                let field_name = "_${index}"
+                skip_type(mut p)
+                if !at(p, .Comma) && !at(p, .RParen) {
+                    // Types containing commas inside generic brackets are handled by skip_type.
+                    diag(mut p, "expected `,` or `)` in variant fields")
+                    skip_until_comma_or_close(mut p)
+                }
+                fields.push(move field_name)
+                index = index + 1
+                if at(p, .Comma) {
+                    bump(mut p)
+                }
+            }
+            expect_kind(mut p, .RParen, "`)`")
+            variants.push(gothic.ast.VariantDecl { name: move variant_name, fields: move fields, named: false })
+        } else if at(p, .LBrace) {
+            bump(mut p)
+            let fields = parse_field_names(mut p, .RBrace)
+            variants.push(gothic.ast.VariantDecl { name: move variant_name, fields: move fields, named: true })
+        } else {
+            variants.push(gothic.ast.VariantDecl { name: move variant_name, fields: [], named: false })
+        }
+        if at(p, .Comma) {
+            bump(mut p)
+        }
+    }
+    expect_kind(mut p, .RBrace, "`}`")
+    p.program.enums.push(gothic.ast.EnumDecl { name: move name, variants: move variants })
+}
+
+fn skip_effect_clauses(mut p: Parser) {
+    while at_word(p, "needs") || at_word(p, "fails") || at_word(p, "requires") || at_word(p, "ensures") {
+        let word = gothic.lexer.token_text(p.src, p.tokens[p.pos])
+        bump(mut p)
+        if at(p, .LBrace) {
+            skip_balanced(mut p, .LBrace, .RBrace)
+        } else if at(p, .LParen) {
+            skip_balanced(mut p, .LParen, .RParen)
+        } else if word == "requires" || word == "ensures" {
+            // A condition without braces runs to the body block.
+            while !at(p, .LBrace) && !at(p, .Eof) {
+                bump(mut p)
+            }
+        }
+    }
+}
+
+fn parse_fn(mut p: Parser) {
+    bump(mut p) // fn
+    let name = match take_ident(mut p) {
+        .Some(n) => n,
+        .None => {
+            diag(mut p, "expected a function name")
+            return
+        }
+    }
+    if at(p, .Lt) {
+        // Generic parameters. They do not change the JavaScript body.
+        let depth: u64 = 0
+        while !at(p, .Eof) {
+            let tok = bump(mut p)
+            if tok.kind == .Lt {
+                depth = depth + 1
+            } else if tok.kind == .Gt {
+                depth = depth - 1
+                if depth == 0 {
+                    break
+                }
+            }
+        }
+    }
+    let params: Vec<str> = []
+    if expect_kind(mut p, .LParen, "`(`") {
+        while !at(p, .RParen) && !at(p, .Eof) {
+            if at(p, .Comma) {
+                bump(mut p)
+                continue
+            }
+            if at_word(p, "mut") || at_word(p, "move") {
+                bump(mut p)
+            }
+            let param = match take_ident(mut p) {
+                .Some(n) => n,
+                .None => {
+                    diag(mut p, "expected a parameter name")
+                    skip_until_comma_or_close(mut p)
+                    if at(p, .Comma) {
+                        bump(mut p)
+                    }
+                    continue
+                }
+            }
+            if at(p, .Colon) {
+                bump(mut p)
+                skip_type(mut p)
+            }
+            params.push(move param)
+            if at(p, .Comma) {
+                bump(mut p)
+            } else if !at(p, .RParen) {
+                diag(mut p, "expected `,` or `)` in the parameter list")
+                skip_until_comma_or_close(mut p)
+                if at(p, .Comma) {
+                    bump(mut p)
+                }
+            }
+        }
+        expect_kind(mut p, .RParen, "`)`")
+    }
+    if at(p, .Arrow) {
+        bump(mut p)
+        skip_type(mut p)
+    }
+    skip_effect_clauses(mut p)
+    if !at(p, .LBrace) {
+        diag(mut p, "expected a function body")
+        return
+    }
+    let body = parse_block(mut p)
+    p.program.functions.push(gothic.ast.FnDecl { name: move name, params: move params, body })
+}
+
+fn parse_test(mut p: Parser) {
+    bump(mut p) // test
+    while !at(p, .LBrace) && !at(p, .Eof) {
+        bump(mut p)
+    }
+    if at(p, .LBrace) {
+        skip_balanced(mut p, .LBrace, .RBrace)
+    }
+}
+
+pub fn parse(move src: str) -> ParseResult {
+    let lexed = gothic.lexer.lex(src)
+    let diagnostics: Vec<Diagnostic> = []
+    for err in lexed.errors {
+        diagnostics.push(Diagnostic { line: err.line, col: err.col, message: err.message.clone() })
+    }
+    let p = Parser {
+        src: move src,
+        tokens: move lexed.tokens,
+        pos: 0,
+        program: gothic.ast.Program.empty(),
+        diagnostics: move diagnostics,
+    }
+
+    while !at(p, .Eof) {
+        if at(p, .At) {
+            skip_attribute(mut p)
+            continue
+        }
+        if at_word(p, "namespace") {
+            bump(mut p)
+            if at(p, .Ident) {
+                bump(mut p)
+                while at(p, .Dot) {
+                    bump(mut p)
+                    if at(p, .Ident) {
+                        bump(mut p)
+                    }
+                }
+            }
+            continue
+        }
+        if at_word(p, "pub") {
+            bump(mut p)
+            continue
+        }
+        if at_word(p, "struct") {
+            parse_struct(mut p)
+            continue
+        }
+        if at_word(p, "enum") {
+            parse_enum(mut p)
+            continue
+        }
+        if at_word(p, "fn") {
+            parse_fn(mut p)
+            continue
+        }
+        if at_word(p, "test") {
+            parse_test(mut p)
+            continue
+        }
+        diag(mut p, "unsupported top-level declaration in client source")
+        bump(mut p)
+    }
+
+    ParseResult { program: move p.program, diagnostics: move p.diagnostics }
+}
+
+fn at_start_of_statement(p: Parser) -> bool {
+    at_word(p, "let") || at_word(p, "return")
+}
+
+fn parse_block(mut p: Parser) -> u32 {
+    expect_kind(mut p, .LBrace, "`{`")
+    let stmts: Vec<u32> = []
+    let tail: Option<u32> = .None
+    while !at(p, .RBrace) && !at(p, .Eof) {
+        if at(p, .Semicolon) {
+            bump(mut p)
+            continue
+        }
+        if at_word(p, "let") {
+            bump(mut p)
+            let name = match take_ident(mut p) {
+                .Some(n) => n,
+                .None => {
+                    diag(mut p, "only a single name is supported in a client `let`")
+                    "binding".clone()
+                }
+            }
+            if at(p, .Colon) {
+                bump(mut p)
+                skip_type(mut p)
+            }
+            if !expect_kind(mut p, .Eq, "`=`") {
+                let dummy = missing_expr(mut p)
+                let stmt = add_stmt(mut p, move gothic.ast.Stmt.Let { name: move name, value: dummy })
+                stmts.push(stmt)
+                continue
+            }
+            let value = parse_expr(mut p, true)
+            if at(p, .Semicolon) {
+                bump(mut p)
+            }
+            let stmt = add_stmt(mut p, move gothic.ast.Stmt.Let { name: move name, value })
+            stmts.push(stmt)
+            continue
+        }
+        if at_word(p, "return") {
+            bump(mut p)
+            let value: Option<u32> = if at(p, .RBrace) || at(p, .Semicolon) || at_start_of_statement(p) {
+                .None
+            } else {
+                .Some(parse_expr(mut p, true))
+            }
+            if at(p, .Semicolon) {
+                bump(mut p)
+            }
+            let stmt = add_stmt(mut p, move gothic.ast.Stmt.Return { value })
+            stmts.push(stmt)
+            continue
+        }
+        if at_word(p, "for") || at_word(p, "while") || at_word(p, "loop") {
+            diag(mut p, "loops are not supported in this client function")
+            // Skip the construct to its balanced block.
+            while !at(p, .LBrace) && !at(p, .Eof) {
+                bump(mut p)
+            }
+            skip_balanced(mut p, .LBrace, .RBrace)
+            continue
+        }
+
+        let expr = parse_expr(mut p, true)
+        if at(p, .Eq) {
+            bump(mut p)
+            let value = parse_expr(mut p, true)
+            if at(p, .Semicolon) {
+                bump(mut p)
+            }
+            let stmt = add_stmt(mut p, move gothic.ast.Stmt.Assign { target: expr, value })
+            stmts.push(stmt)
+            continue
+        }
+        if at(p, .Semicolon) {
+            bump(mut p)
+        }
+        if at(p, .RBrace) {
+            tail = .Some(expr)
+            break
+        }
+        if at_start_of_statement(p) {
+            let stmt = add_stmt(mut p, move gothic.ast.Stmt.Expr { value: expr })
+            stmts.push(stmt)
+            continue
+        }
+        // Two expressions next to each other: the first is a statement.
+        if at(p, .Ident) || at(p, .Number) || at(p, .Str) || at(p, .LParen) || at(p, .LBracket) || at(p, .Dot) || at(p, .At) {
+            let stmt = add_stmt(mut p, move gothic.ast.Stmt.Expr { value: expr })
+            stmts.push(stmt)
+            continue
+        }
+        let stmt = add_stmt(mut p, move gothic.ast.Stmt.Expr { value: expr })
+        stmts.push(stmt)
+    }
+    expect_kind(mut p, .RBrace, "`}`")
+    add_expr(mut p, move gothic.ast.Expr.Block { stmts: move stmts, tail })
+}
+
+fn precedence(kind: gothic.lexer.Kind) -> i32 {
+    match kind {
+        .OrOr => 1
+        .AndAnd => 2
+        .EqEq | .BangEq => 3
+        .Lt | .LtEq | .Gt | .GtEq => 4
+        .Plus | .Minus => 5
+        .Star | .Slash | .Percent => 6
+        _ => 0
+    }
+}
+
+fn bin_op(kind: gothic.lexer.Kind) -> Option<gothic.ast.BinOp> {
+    match kind {
+        .Plus => .Some(.Add)
+        .Minus => .Some(.Sub)
+        .Star => .Some(.Mul)
+        .Slash => .Some(.Div)
+        .Percent => .Some(.Rem)
+        .EqEq => .Some(.Eq)
+        .BangEq => .Some(.Ne)
+        .Lt => .Some(.Lt)
+        .LtEq => .Some(.Le)
+        .Gt => .Some(.Gt)
+        .GtEq => .Some(.Ge)
+        .AndAnd => .Some(.And)
+        .OrOr => .Some(.Or)
+        _ => .None
+    }
+}
+
+fn parse_expr(mut p: Parser, allow_record: bool) -> u32 {
+    parse_binary(mut p, allow_record, 1)
+}
+
+fn parse_binary(mut p: Parser, allow_record: bool, min_prec: i32) -> u32 {
+    let left = parse_unary(mut p, allow_record)
+    while true {
+        let kind = p.tokens[p.pos].kind
+        let prec = precedence(kind)
+        if prec < min_prec {
+            break
+        }
+        let op = match bin_op(kind) {
+            .Some(o) => o,
+            .None => break,
+        }
+        bump(mut p)
+        let right = parse_binary(mut p, allow_record, prec + 1)
+        left = add_expr(mut p, move gothic.ast.Expr.Binary { op, left, right })
+    }
+    left
+}
+
+fn parse_unary(mut p: Parser, allow_record: bool) -> u32 {
+    if at(p, .Bang) {
+        bump(mut p)
+        let value = parse_unary(mut p, allow_record)
+        return add_expr(mut p, move gothic.ast.Expr.Unary { op: .Not, value })
+    }
+    if at(p, .Minus) {
+        bump(mut p)
+        let value = parse_unary(mut p, allow_record)
+        return add_expr(mut p, move gothic.ast.Expr.Unary { op: .Neg, value })
+    }
+    parse_primary(mut p, allow_record)
+}
+
+fn parse_path_after_first(mut p: Parser, move first: str) -> Vec<str> {
+    let parts: Vec<str> = [first]
+    while at(p, .Dot) {
+        bump(mut p)
+        match take_ident(mut p) {
+            .Some(next) => parts.push(move next),
+            .None => {
+                diag(mut p, "expected a name after `.`")
+                break
+            }
+        }
+    }
+    parts
+}
+
+fn parse_call_args(mut p: Parser) -> Vec<u32> {
+    let args: Vec<u32> = []
+    expect_kind(mut p, .LParen, "`(`")
+    while !at(p, .RParen) && !at(p, .Eof) {
+        if at(p, .Comma) {
+            bump(mut p)
+            continue
+        }
+        let arg = parse_expr(mut p, true)
+        args.push(arg)
+        if at(p, .Comma) {
+            bump(mut p)
+        } else if !at(p, .RParen) {
+            diag(mut p, "expected `,` or `)` in the argument list")
+            break
+        }
+    }
+    expect_kind(mut p, .RParen, "`)`")
+    args
+}
+
+fn parse_record_fields(mut p: Parser) -> Vec<gothic.ast.FieldInit> {
+    let fields: Vec<gothic.ast.FieldInit> = []
+    expect_kind(mut p, .LBrace, "`{`")
+    while !at(p, .RBrace) && !at(p, .Eof) {
+        if at(p, .Comma) {
+            bump(mut p)
+            continue
+        }
+        if at(p, .DotDot) {
+            bump(mut p)
+            let rest = parse_expr(mut p, true)
+            fields.push(gothic.ast.FieldInit { name: "..".clone(), value: rest })
+            if at(p, .Comma) {
+                bump(mut p)
+            }
+            continue
+        }
+        let name = match take_ident(mut p) {
+            .Some(n) => n,
+            .None => {
+                diag(mut p, "expected a field name")
+                skip_until_comma_or_close(mut p)
+                if at(p, .Comma) {
+                    bump(mut p)
+                }
+                continue
+            }
+        }
+        let value = if at(p, .Colon) {
+            bump(mut p)
+            parse_expr(mut p, true)
+        } else {
+            // Field shorthand: `Model { count }`.
+            add_expr(mut p, move gothic.ast.Expr.Name { parts: [name.clone()], dot: false })
+        }
+        fields.push(gothic.ast.FieldInit { name: move name, value })
+        if at(p, .Comma) {
+            bump(mut p)
+        }
+    }
+    expect_kind(mut p, .RBrace, "`}`")
+    fields
+}
+
+fn parse_if(mut p: Parser) -> u32 {
+    bump(mut p) // if
+    let cond = parse_expr(mut p, false)
+    let then = parse_block(mut p)
+    let otherwise: Option<u32> = .None
+    if at_word(p, "else") {
+        bump(mut p)
+        if at_word(p, "if") {
+            otherwise = .Some(parse_if(mut p))
+        } else if at(p, .LBrace) {
+            otherwise = .Some(parse_block(mut p))
+        } else {
+            diag(mut p, "expected `if` or `{` after `else`")
+            otherwise = .Some(missing_expr(mut p))
+        }
+    }
+    add_expr(mut p, move gothic.ast.Expr.If { cond, then, otherwise })
+}
+
+fn parse_primary(mut p: Parser, allow_record: bool) -> u32 {
+    let tok = current(p)
+    match tok.kind {
+        .Number => {
+            bump(mut p)
+            let text = gothic.lexer.token_text(p.src, tok)
+            add_expr(mut p, move gothic.ast.Expr.Number { text: move text })
+        }
+        .Str => {
+            bump(mut p)
+            let text = gothic.lexer.token_text(p.src, tok)
+            add_expr(mut p, move gothic.ast.Expr.Text { text: move text })
+        }
+        .LParen => {
+            bump(mut p)
+            let value = parse_expr(mut p, true)
+            expect_kind(mut p, .RParen, "`)`")
+            value
+        }
+        .LBracket => {
+            bump(mut p)
+            let items: Vec<u32> = []
+            while !at(p, .RBracket) && !at(p, .Eof) {
+                if at(p, .Comma) {
+                    bump(mut p)
+                    continue
+                }
+                items.push(parse_expr(mut p, true))
+                if at(p, .Comma) {
+                    bump(mut p)
+                }
+            }
+            expect_kind(mut p, .RBracket, "`]`")
+            add_expr(mut p, move gothic.ast.Expr.List { items: move items })
+        }
+        .LBrace => parse_block(mut p),
+        .Dot => {
+            bump(mut p)
+            let first = match take_ident(mut p) {
+                .Some(n) => n,
+                .None => {
+                    diag(mut p, "expected a variant name after `.`")
+                    return missing_expr(mut p)
+                }
+            }
+            let parts = parse_path_after_first(mut p, move first)
+            parse_path_tail(mut p, move parts, true, allow_record)
+        }
+        .Ident => {
+            if token_is(p.src, tok, "if") {
+                return parse_if(mut p)
+            }
+            if token_is(p.src, tok, "match") {
+                return parse_match(mut p)
+            }
+            if token_is(p.src, tok, "true") {
+                bump(mut p)
+                return add_expr(mut p, move gothic.ast.Expr.Bool { value: true })
+            }
+            if token_is(p.src, tok, "false") {
+                bump(mut p)
+                return add_expr(mut p, move gothic.ast.Expr.Bool { value: false })
+            }
+            bump(mut p)
+            let first = gothic.lexer.token_text(p.src, tok)
+            let parts = parse_path_after_first(mut p, move first)
+            parse_path_tail(mut p, move parts, false, allow_record)
+        }
+        _ => {
+            diag(mut p, "expected an expression")
+            bump(mut p)
+            missing_expr(mut p)
+        }
+    }
+}
+
+fn parse_path_tail(mut p: Parser, move parts: Vec<str>, dot: bool, allow_record: bool) -> u32 {
+    if at(p, .LParen) {
+        let callee = add_expr(mut p, move gothic.ast.Expr.Name { parts: move parts, dot })
+        let args = parse_call_args(mut p)
+        return add_expr(mut p, move gothic.ast.Expr.Call { callee, args: move args })
+    }
+    if allow_record && at(p, .LBrace) {
+        let fields = parse_record_fields(mut p)
+        return add_expr(mut p, move gothic.ast.Expr.Record { parts: move parts, dot, fields: move fields })
+    }
+    add_expr(mut p, move gothic.ast.Expr.Name { parts: move parts, dot })
+}
+
+fn parse_match(mut p: Parser) -> u32 {
+    bump(mut p) // match
+    let value = parse_expr(mut p, false)
+    expect_kind(mut p, .LBrace, "`{`")
+    let arms: Vec<u32> = []
+    while !at(p, .RBrace) && !at(p, .Eof) {
+        if at(p, .Comma) {
+            bump(mut p)
+            continue
+        }
+        let pattern = parse_pattern(mut p)
+        let guard: Option<u32> = .None
+        if at_word(p, "if") {
+            bump(mut p)
+            guard = .Some(parse_expr(mut p, true))
+        }
+        if !expect_kind(mut p, .FatArrow, "`=>`") {
+            break
+        }
+        let body = parse_expr(mut p, true)
+        let arm = add_arm(mut p, move gothic.ast.MatchArm { pattern, guard, body })
+        arms.push(arm)
+        if at(p, .Comma) {
+            bump(mut p)
+        } else if !at(p, .RBrace) {
+            // Arms can be separated by a newline without a comma.
+            if !(p.tokens[p.pos].kind == .Ident || p.tokens[p.pos].kind == .Dot || p.tokens[p.pos].kind == .Number) {
+                diag(mut p, "expected `,` or `}` after a match arm")
+                break
+            }
+        }
+    }
+    expect_kind(mut p, .RBrace, "`}`")
+    add_expr(mut p, move gothic.ast.Expr.Match { value, arms: move arms })
+}
+
+fn parse_pattern(mut p: Parser) -> u32 {
+    if at(p, .Dot) {
+        bump(mut p)
+        let first = match take_ident(mut p) {
+            .Some(n) => n,
+            .None => {
+                diag(mut p, "expected a variant name after `.`")
+                let pat = add_pattern(mut p, move gothic.ast.Pattern.Wild)
+                return pat
+            }
+        }
+        let parts = parse_path_after_first(mut p, move first)
+        return parse_variant_pattern(mut p, move parts, true)
+    }
+    if at(p, .Number) {
+        let tok = bump(mut p)
+        let text = gothic.lexer.token_text(p.src, tok)
+        return add_pattern(mut p, move gothic.ast.Pattern.Number { text: move text })
+    }
+    if at_word(p, "true") {
+        bump(mut p)
+        return add_pattern(mut p, move gothic.ast.Pattern.Bool { value: true })
+    }
+    if at_word(p, "false") {
+        bump(mut p)
+        return add_pattern(mut p, move gothic.ast.Pattern.Bool { value: false })
+    }
+    if at(p, .Ident) {
+        let tok = bump(mut p)
+        let first = gothic.lexer.token_text(p.src, tok)
+        if first == "_" && !at(p, .Dot) {
+            return add_pattern(mut p, move gothic.ast.Pattern.Wild)
+        }
+        let parts = parse_path_after_first(mut p, move first)
+        let is_variant = parts.len() > 1 || at(p, .LParen) || at(p, .LBrace)
+        if is_variant {
+            return parse_variant_pattern(mut p, move parts, false)
+        }
+        let name = match parts.get_cloned(0) {
+            .Some(n) => n,
+            .None => "binding".clone(),
+        }
+        return add_pattern(mut p, move gothic.ast.Pattern.Bind { name })
+    }
+    diag(mut p, "expected a pattern")
+    let pat = add_pattern(mut p, move gothic.ast.Pattern.Wild)
+    pat
+}
+
+fn parse_variant_pattern(mut p: Parser, move parts: Vec<str>, dot: bool) -> u32 {
+    let fields: Vec<gothic.ast.PatternField> = []
+    if at(p, .LParen) {
+        bump(mut p)
+        let index: u64 = 0
+        while !at(p, .RParen) && !at(p, .Eof) {
+            if at(p, .Comma) {
+                bump(mut p)
+                continue
+            }
+            let pat = parse_pattern(mut p)
+            fields.push(gothic.ast.PatternField { name: "_${index}", pattern: pat })
+            index = index + 1
+            if at(p, .Comma) {
+                bump(mut p)
+            } else if !at(p, .RParen) {
+                diag(mut p, "expected `,` or `)` in the pattern")
+                break
+            }
+        }
+        expect_kind(mut p, .RParen, "`)`")
+    } else if at(p, .LBrace) {
+        bump(mut p)
+        while !at(p, .RBrace) && !at(p, .Eof) {
+            if at(p, .Comma) {
+                bump(mut p)
+                continue
+            }
+            let name = match take_ident(mut p) {
+                .Some(n) => n,
+                .None => {
+                    diag(mut p, "expected a pattern field")
+                    break
+                }
+            }
+            let pat = if at(p, .Colon) {
+                bump(mut p)
+                parse_pattern(mut p)
+            } else {
+                add_pattern(mut p, move gothic.ast.Pattern.Bind { name: name.clone() })
+            }
+            fields.push(gothic.ast.PatternField { name: move name, pattern: pat })
+            if at(p, .Comma) {
+                bump(mut p)
+            }
+        }
+        expect_kind(mut p, .RBrace, "`}`")
+    }
+    add_pattern(mut p, move gothic.ast.Pattern.Variant { parts: move parts, dot, fields: move fields })
+}
+
+test "parses a function with match and records" {
+    let result = parse("namespace app\npub enum Msg { Inc, Set { n: i64 } }\npub struct Model { count: i64 }\npub fn update(m: Model, msg: Msg) -> Model {\n  match msg {\n    .Inc => Model { count: m.count + 1 },\n    .Set { n } => Model { count: n },\n  }\n}\n")
+    assert result.diagnostics.len() == 0
+    assert result.program.enums.len() == 1
+    assert result.program.structs.len() == 1
+    assert result.program.functions.len() == 1
+}
+
+test "parses if, let, call and list" {
+    let result = parse("fn f(x: i64) -> i64 {\n let y = g(x, 2)\n if y > 0 { y } else { [y, 1].len() }\n}\n")
+    assert result.diagnostics.len() == 0
+    assert result.program.functions.len() == 1
+}
+
+test "parses enum patterns with guards" {
+    let result = parse("fn f(m: Msg) -> i64 { match m { .N(n) if n > 0 => n, .N(_) => 0, .None => 1 } }")
+    assert result.diagnostics.len() == 0
+}
