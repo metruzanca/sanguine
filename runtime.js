@@ -245,6 +245,74 @@ export function mount({ root, initial, init, update, view }) {
   let disposed = false;
   const queue = [];
   let draining = false;
+  const controllers = new Set();
+  const timers = new Set();
+
+  function runCommand(cmd) {
+    if (!cmd || disposed) return;
+    if (cmd.kind === "none") return;
+    if (cmd.kind === "batch") {
+      for (const child of cmd.cmds || []) runCommand(child);
+      return;
+    }
+    if (cmd.kind === "after") {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        if (!disposed) env.send(cmd.msg);
+      }, Math.max(0, Number(cmd.ms) || 0));
+      timers.add(timer);
+      return;
+    }
+    if (cmd.kind === "call") {
+      const controller = new AbortController();
+      controllers.add(controller);
+      fetch(`/rpc/${encodeURIComponent(cmd.name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cmd.args ?? {}),
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          let payload = null;
+          try {
+            payload = await response.json();
+          } catch (_) {}
+          if (disposed) return;
+          if (!response.ok || (payload && payload.error)) {
+            const detail = (payload && payload.error) || {};
+            const message = detail.message || `request failed with ${response.status}`;
+            const msg = cmd.onFailure({ status: response.status, message });
+            if (msg !== undefined) env.send(msg);
+            return;
+          }
+          const msg = cmd.onSuccess(payload ? payload.result : null);
+          if (msg !== undefined) env.send(msg);
+        })
+        .catch((error) => {
+          if (disposed || (error && error.name === "AbortError")) return;
+          const msg = cmd.onFailure({ status: 0, message: String(error && error.message ? error.message : error) });
+          if (msg !== undefined) env.send(msg);
+        })
+        .finally(() => controllers.delete(controller));
+      return;
+    }
+  }
+
+  function apply(msg) {
+    const next = update(modelValue, msg);
+    if (
+      next &&
+      typeof next === "object" &&
+      Object.prototype.hasOwnProperty.call(next, "model") &&
+      Object.prototype.hasOwnProperty.call(next, "cmd")
+    ) {
+      modelValue = next.model;
+      runCommand(next.cmd);
+    } else {
+      modelValue = next;
+    }
+    if (current) current.update(modelValue);
+  }
 
   const env = {
     send(msg) {
@@ -253,10 +321,7 @@ export function mount({ root, initial, init, update, view }) {
       if (draining) return;
       draining = true;
       try {
-        while (queue.length) {
-          modelValue = update(modelValue, queue.shift());
-          if (current) current.update(modelValue);
-        }
+        while (queue.length) apply(queue.shift());
       } catch (error) {
         console.error("gothic update failed", error);
         throw error;
@@ -267,6 +332,7 @@ export function mount({ root, initial, init, update, view }) {
   };
 
   current = view(env, modelValue);
+  root.replaceChildren();
   current.mount(root, null);
 
   return {
@@ -277,6 +343,10 @@ export function mount({ root, initial, init, update, view }) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const controller of controllers) controller.abort();
+      controllers.clear();
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
       if (current) current.dispose();
       root.replaceChildren();
     },

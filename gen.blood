@@ -276,6 +276,20 @@ fn emit_field_init(mut g: Gen, env: Env, field: gothic.ast.FieldInit) -> str {
 }
 
 fn emit_record(mut g: Gen, env: Env, parts: Vec<str>, dot: bool, fields: Vec<gothic.ast.FieldInit>) -> str {
+    if !dot && parts.len() >= 2 && get_part(parts.clone(), parts.len() - 2) == "cmd" && get_part(parts.clone(), parts.len() - 1) == "Step" {
+        let out = "{"
+        let first = true
+        for init in fields {
+            if !first {
+                out.push(",")
+            }
+            first = false
+            let value = emit_expr(mut g, env, init.value)
+            out.push(" ${init.name}: ${value}")
+        }
+        out.push(" }")
+        return out
+    }
     if resolve_variant(g.program, parts.clone(), dot) is .Some(v) {
         let tag = get_part(parts, parts.len() - 1)
         let out = "{ __enum: \"${v.enum_name}\", tag: \"$tag\""
@@ -388,6 +402,79 @@ fn emit_method(mut g: Gen, env: Env, parts: Vec<str>, args: Vec<u32>) -> str {
     emit_method_on(mut g, env, receiver, method, args)
 }
 
+fn command_builder(g: Gen, callee: u32) -> Option<str> {
+    match call_parts(g, callee) {
+        .Some((parts, dot)) => {
+            if dot || parts.len() < 2 {
+                return .None
+            }
+            if get_part(parts.clone(), parts.len() - 2) != "cmd" {
+                return .None
+            }
+            .Some(get_part(parts, parts.len() - 1))
+        }
+        .None => .None,
+    }
+}
+
+fn arrow_body(code: str) -> str {
+    if code.starts_with("{") {
+        "(${code})"
+    } else {
+        code.clone()
+    }
+}
+
+fn emit_command(mut g: Gen, env: Env, name: str, args: Vec<u32>) -> str {
+    if name == "none" {
+        return "{ kind: \"none\" }"
+    }
+    if name == "after" && args.len() == 2 {
+        let ms = emit_expr(mut g, env.clone(), args[0])
+        let msg = emit_expr(mut g, env, args[1])
+        return "{ kind: \"after\", ms: ${ms}, msg: ${msg} }"
+    }
+    if name == "batch" && args.len() == 1 {
+        let cmds = emit_expr(mut g, env, args[0])
+        return "{ kind: \"batch\", cmds: ${cmds} }"
+    }
+    if name == "call" && args.len() == 4 {
+        let rpc_name = emit_expr(mut g, env.clone(), args[0])
+        let rpc_args = emit_expr(mut g, env.clone(), args[1])
+        let success = match closure_parts(g, args[2]) {
+            .Some((params, body_id)) => {
+                let inner = Env { names: env.names.clone() }
+                for p in params {
+                    inner.names.push(p.clone())
+                }
+                let body = emit_expr(mut g, inner, body_id)
+                "(result) => ${arrow_body(body)}"
+            }
+            .None => {
+                add_diag(mut g, "cmd.call needs a success closure")
+                "() => undefined".clone()
+            }
+        }
+        let failure = match closure_parts(g, args[3]) {
+            .Some((params, body_id)) => {
+                let inner = Env { names: env.names.clone() }
+                for p in params {
+                    inner.names.push(p.clone())
+                }
+                let body = emit_expr(mut g, inner, body_id)
+                "(error) => ${arrow_body(body)}"
+            }
+            .None => {
+                add_diag(mut g, "cmd.call needs a failure closure")
+                "() => undefined".clone()
+            }
+        }
+        return "{ kind: \"call\", name: ${rpc_name}, args: ${rpc_args}, onSuccess: ${success}, onFailure: ${failure} }"
+    }
+    add_diag(mut g, "unsupported gothic.cmd constructor `$name`")
+    "{ kind: \"none\" }"
+}
+
 fn emit_call(mut g: Gen, env: Env, callee: u32, args: Vec<u32>) -> str {
     let name = match g.program.exprs.get_cloned(callee.to_u64()) {
         .Some(n) => n,
@@ -404,6 +491,9 @@ fn emit_call(mut g: Gen, env: Env, callee: u32, args: Vec<u32>) -> str {
             }
             if !dot && lookup_local(env, get_part(parts, 0)) && parts.len() >= 2 {
                 return emit_method(mut g, env, parts, args)
+            }
+            if command_builder(g, callee) is .Some(cmd_name) {
+                return emit_command(mut g, env, cmd_name, args)
             }
             if emit_constructor(mut g, env, parts.clone(), dot, args.clone()) is .Some(code) {
                 return code

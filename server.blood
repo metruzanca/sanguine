@@ -60,6 +60,7 @@ fn handle<Model, Msg>(
     model: Model,
     state_json: str,
     view: (Model) -> gothic.html.View<Msg>,
+    rpc: (str, str) -> str,
 ) needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError } {
     let buf = [0u8; 16384]
     let n = std.os.recv(fd, mut buf) ?? 0u64
@@ -74,8 +75,17 @@ fn handle<Model, Msg>(
         send_text(fd, 400, "text/plain; charset=utf-8", "bad request")
         return
     }
+    let method = parts[0].clone()
     let path = parts[1].clone()
-    if path == "/" {
+    if method == "POST" && path.starts_with("/rpc/") {
+        let name = path["/rpc/".len()..].clone()
+        let body_start = (req.find("\r\n\r\n") ?? req.len()) + 4
+        let body = if body_start <= req.len() { req[body_start..].clone() } else { "".clone() }
+        let reply = rpc(name, body)
+        send_text(fd, 200, "application/json; charset=utf-8", reply)
+        return
+    }
+    if method == "GET" && path == "/" {
         send_text(fd, 200, "text/html; charset=utf-8", page(options, model, state_json, view))
         return
     }
@@ -109,13 +119,14 @@ pub fn serve<Model, Msg>(
     model: Model,
     state_json: str,
     view: (Model) -> gothic.html.View<Msg>,
+    rpc: (str, str) -> str,
 ) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
     let listener = std.os.tcp_listen(0u32, options.port, 128)?
     std.sys.Stdio.eprintln("gothic: listening on http://0.0.0.0:${options.port}")
     while true {
         match try std.os.accept(listener) {
             .Ok(fd) => {
-                handle(fd, options, model, state_json, view) ?? ()
+                handle(fd, options, model, state_json, view, rpc) ?? ()
                 std.os.close_quiet(move fd)
             }
             .Err(_) => {}

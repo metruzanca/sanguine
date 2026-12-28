@@ -11,6 +11,6 @@ pub fn main() fails { std.os.Errno, std.sys.IoError } {
         runtime_path: "/assets/runtime.js"
         asset_dir: "examples/todo/dist"
     }
-    gothic.server.serve(options, model, state, { m => view(m) })?
+    gothic.server.serve(options, model, state, { m => view(m) }, { _name, _body => "{\"error\":{\"message\":\"no procedures\"}}" })?
     }
 }

@@ -1,0 +1,19 @@
+namespace greet
+
+fn error_json(message: str) -> str {
+    "{\"error\":{\"message\":\"${message}\"}}"
+}
+
+pub fn handle_rpc(name: str, body: str) -> str {
+    if name == "greet" {
+        let args = std.json.decode<GreetArgs>(body) ?? GreetArgs { name: "".clone() }
+        let result = GreetResult { message: "Hello, ${args.name}!" }
+        return "{\"result\":${std.json.encode(result)}}"
+    }
+    error_json("unknown procedure `${name}`")
+}
+
+test "greets over the rpc envelope" {
+    let response = handle_rpc("greet", "{\"name\":\"Ada\"}")
+    assert response.contains("Hello, Ada!")
+}

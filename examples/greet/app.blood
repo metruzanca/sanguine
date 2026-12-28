@@ -1,0 +1,81 @@
+namespace greet
+
+@derive(std.Json)
+pub struct Model {
+    pub draft: str
+    pub reply: str
+}
+
+@derive(std.Json)
+pub struct GreetArgs {
+    pub name: str
+}
+
+@derive(std.Json)
+pub struct GreetResult {
+    pub message: str
+}
+
+pub enum Msg {
+    Draft { value: str }
+    Send
+    Replied { message: str }
+    Failed { message: str }
+}
+
+pub fn init() -> Model {
+    Model { draft: "", reply: "Type a name and ask the Blood server." }
+}
+
+pub fn update(m: Model, move msg: Msg) -> gothic.cmd.Step<Model, Msg> {
+    match move msg {
+        .Draft { value } => gothic.cmd.Step {
+            model: Model { draft: value, reply: m.reply.clone() },
+            cmd: gothic.cmd.none<Msg>(),
+        },
+        .Send => gothic.cmd.Step {
+            model: Model { draft: m.draft.clone(), reply: "Asking the server...".clone() },
+            cmd: gothic.cmd.call<GreetArgs, GreetResult, Msg>(
+                "greet",
+                GreetArgs { name: m.draft.clone() },
+                { result: GreetResult => Msg.Replied { message: result.message.clone() } },
+                { error: gothic.cmd.RpcError => Msg.Failed { message: error.message.clone() } },
+            ),
+        },
+        .Replied { message } => gothic.cmd.Step {
+            model: Model { draft: m.draft.clone(), reply: message },
+            cmd: gothic.cmd.none<Msg>(),
+        },
+        .Failed { message } => gothic.cmd.Step {
+            model: Model { draft: m.draft.clone(), reply: message },
+            cmd: gothic.cmd.none<Msg>(),
+        },
+    }
+}
+
+pub fn view(m: Model) -> gothic.html.View<Msg> {
+    gothic.html.main(
+        [gothic.html.class("greet")],
+        [
+            gothic.html.h1([], [gothic.html.text("A Blood procedure")]),
+            gothic.html.div(
+                [gothic.html.class("composer")],
+                [
+                    gothic.html.input([
+                        gothic.html.attr("placeholder", "Name"),
+                        gothic.html.attr("value", m.draft),
+                        gothic.html.on_input({ e => Msg.Draft { value: e.value.clone() } }),
+                    ]),
+                    gothic.html.button([gothic.html.on_click(Msg.Send)], [gothic.html.text("Greet")]),
+                ],
+            ),
+            gothic.html.p([gothic.html.class("reply")], [gothic.html.text(m.reply)]),
+        ],
+    )
+}
+
+test "a draft updates the model" {
+    let m = init()
+    let step = update(m, Msg.Draft { value: "Ada".clone() })
+    assert step.model.draft == "Ada"
+}

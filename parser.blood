@@ -949,7 +949,34 @@ fn parse_atom(mut p: Parser, allow_record: bool) -> u32 {
     }
 }
 
+fn try_skip_call_type_args(mut p: Parser) -> bool {
+    if !at(p, .Lt) {
+        return false
+    }
+    let save = p.pos
+    bump(mut p)
+    let depth: u64 = 1
+    while !at(p, .Eof) && depth > 0 {
+        let kind = p.tokens[p.pos].kind
+        if kind == .Lt {
+            depth = depth + 1
+        } else if kind == .Gt {
+            depth = depth - 1
+        } else if kind == .Semicolon || kind == .LBrace || kind == .RBrace || kind == .FatArrow {
+            p.pos = save
+            return false
+        }
+        bump(mut p)
+    }
+    if depth == 0 && at(p, .LParen) {
+        return true
+    }
+    p.pos = save
+    false
+}
+
 fn parse_path_tail(mut p: Parser, move parts: Vec<str>, dot: bool, allow_record: bool) -> u32 {
+    let _ = try_skip_call_type_args(mut p)
     if at(p, .LParen) {
         let callee = add_expr(mut p, move gothic.ast.Expr.Name { parts: move parts, dot })
         let args = parse_call_args(mut p)
@@ -964,6 +991,9 @@ fn parse_path_tail(mut p: Parser, move parts: Vec<str>, dot: bool, allow_record:
 
 fn parse_match(mut p: Parser) -> u32 {
     bump(mut p) // match
+    if at_word(p, "move") || at_word(p, "mut") {
+        bump(mut p)
+    }
     let value = parse_expr(mut p, false)
     expect_kind(mut p, .LBrace, "`{`")
     let arms: Vec<u32> = []
