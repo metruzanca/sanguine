@@ -1,5 +1,9 @@
 namespace sanguine.server
 
+const MAX_REQUEST_BYTES: u64 = 1048576
+const MAX_DRAIN_BYTES: u64 = 8388608
+const REQUEST_DEADLINE_NS: u64 = 10000000000
+
 pub struct ServerOptions {
     pub port: u16
     pub title: str
@@ -20,6 +24,10 @@ fn status_text(status: u16) -> str {
         "OK"
     } else if status == 404u16 {
         "Not Found"
+    } else if status == 408u16 {
+        "Request Timeout"
+    } else if status == 413u16 {
+        "Content Too Large"
     } else {
         "Bad Request"
     }
@@ -35,6 +43,108 @@ fn send_response(fd: std.os.Fd, status: u16, content_type: str, body: [u8]) need
 fn send_text(fd: std.os.Fd, status: u16, content_type: str, body: str) needs { std.os.Libc } {
     let bytes = std.bytes.of_str(body)
     send_response(fd, status, content_type, bytes.view_of())
+}
+
+fn recv_before(fd: std.os.Fd, mut buf: [u8], deadline: u64) -> u64 needs { std.os.Libc } {
+    let wait_ms = std.os.remaining_ms(deadline, std.perf.now_ns())
+    let fds = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+    if wait_ms == 0 || (std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), wait_ms) ?? 0) == 0 {
+        return 0
+    }
+    std.os.recv(fd, mut buf) ?? 0u64
+}
+
+fn reject(fd: std.os.Fd, status: u16, deadline: u64) needs { std.os.Libc } {
+    send_text(fd, status, "text/plain; charset=utf-8", status_text(status))
+    std.os.shutdown_write(fd) ?? ()
+    let chunk = [0u8; 16384]
+    let drained = 0u64
+    while drained < MAX_DRAIN_BYTES {
+        let n = recv_before(fd, mut chunk, deadline)
+        if n == 0 {
+            break
+        }
+        drained += n
+    }
+}
+
+fn body_length(head: str) -> Option<u64> {
+    let length: Option<u64> = .None
+    for line in head.split("\r\n") {
+        let parts = line.split(":")
+        let name = parts[0].trim()
+        if std.text.eq_ignore_ascii_case(name, "transfer-encoding") {
+            return .None
+        }
+        if std.text.eq_ignore_ascii_case(name, "content-length") {
+            if length.is_some() || parts.len() != 2 || parts[1].contains("+") {
+                return .None
+            }
+            length = try std.text.parse_u64(parts[1].trim())
+            if length.is_none() {
+                return .None
+            }
+        }
+    }
+    .Some(length ?? 0u64)
+}
+
+fn read_more(fd: std.os.Fd, mut bytes: std.bytes.Bytes, deadline: u64) -> bool needs { std.os.Libc } {
+    let chunk = [0u8; 16384]
+    let n = recv_before(fd, mut chunk, deadline)
+    bytes.push_bytes(chunk[0..n])
+    n > 0
+}
+
+fn reject_unfinished(fd: std.os.Fd, received: u64, deadline: u64) needs { std.os.Libc } {
+    if std.perf.now_ns() >= deadline {
+        reject(fd, 408, deadline)
+    } else if received > 0 {
+        reject(fd, 400, deadline)
+    }
+}
+
+fn read_request(fd: std.os.Fd) -> Option<(str, str)> needs { std.os.Libc } {
+    let deadline = std.perf.now_ns() + REQUEST_DEADLINE_NS
+    let bytes = std.bytes.Bytes.new()
+    let head_end = 0u64
+    let searched = 0u64
+    while true {
+        if bytes.len() >= MAX_REQUEST_BYTES {
+            reject(fd, 413, deadline)
+            return .None
+        }
+        if !read_more(fd, mut bytes, deadline) {
+            reject_unfinished(fd, bytes.len(), deadline)
+            return .None
+        }
+        head_end = std.bytes.find(bytes.view_of(), searched, bytes.len(), "\r\n\r\n")
+        if head_end < bytes.len() {
+            break
+        }
+        searched = if bytes.len() > 3 { bytes.len() - 3 } else { 0u64 }
+    }
+    let head = std.text.from_utf8_slice(bytes.view_range(0, head_end)) ?? ""
+    let .Some(length) = body_length(head) else {
+        reject(fd, 400, deadline)
+        return .None
+    }
+    let body_start = head_end + 4
+    if length > MAX_REQUEST_BYTES || body_start + length > MAX_REQUEST_BYTES {
+        reject(fd, 413, deadline)
+        return .None
+    }
+    while bytes.len() < body_start + length {
+        if !read_more(fd, mut bytes, deadline) {
+            reject_unfinished(fd, bytes.len(), deadline)
+            return .None
+        }
+    }
+    let body = std.text.from_utf8_slice(bytes.view_range(body_start, body_start + length)) ?? {
+        reject(fd, 400, deadline)
+        return .None
+    }
+    .Some((head.clone(), body.clone()))
 }
 
 fn safe_asset_name(name: str) -> bool {
@@ -71,12 +181,9 @@ fn handle(
     render: (str) -> Option<Route>,
     rpc: (str, str) -> str,
 ) needs { std.os.Libc, std.sys.Fs } fails { std.sys.IoError } {
-    let buf = [0u8; 16384]
-    let n = std.os.recv(fd, mut buf) ?? 0u64
-    if n == 0 {
+    let .Some((req, body)) = read_request(fd) else {
         return
     }
-    let req = std.text.from_utf8_slice(buf[0..n]) ?? ""
     let line_end = req.find("\r\n") ?? req.len()
     let line = req[0..line_end].clone()
     let parts = line.split(" ")
@@ -88,8 +195,6 @@ fn handle(
     let path = parts[1].clone()
     if method == "POST" && path.starts_with("/rpc/") {
         let name = path["/rpc/".len()..].clone()
-        let body_start = (req.find("\r\n\r\n") ?? req.len()) + 4
-        let body = if body_start <= req.len() { req[body_start..].clone() } else { "".clone() }
         let reply = rpc(name, body)
         send_text(fd, 200, "application/json; charset=utf-8", reply)
         return
@@ -147,4 +252,20 @@ pub fn serve(
         }
     }
     std.os.close(move listener)?
+}
+
+test "body length comes from content-length" {
+    assert body_length("POST /rpc/add HTTP/1.1\r\ncontent-LENGTH:  42 ") == .Some(42u64)
+    assert body_length("GET / HTTP/1.1\r\nHost: localhost:8080") == .Some(0u64)
+}
+
+test "unusable body lengths are rejected" {
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: abc") == .None
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: -1") == .None
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: +1") == .None
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: 1:2") == .None
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: ") == .None
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: 99999999999999999999") == .None
+    assert body_length("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2") == .None
+    assert body_length("POST / HTTP/1.1\r\nTransfer-Encoding: chunked") == .None
 }

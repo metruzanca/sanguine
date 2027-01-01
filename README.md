@@ -129,7 +129,8 @@ The browser tests verify that:
 - The runtime uses a small keyed virtual DOM rather than generated DOM bindings.
 - Lists can be keyed with `sanguine.keyed`; the example todo rows rely on stable
   order and use positional reconciliation.
-- The native server reads one request buffer, serves requests sequentially and
-  has no TLS. It is for demos and tests, not production serving.
+- The native server accepts requests up to 1 MiB that arrive within 10 seconds,
+  serves them sequentially and has no TLS. It is for demos and tests, not
+  production serving.
 - Streaming procedures, subscriptions, client-side routing and minification are
   not implemented yet.
