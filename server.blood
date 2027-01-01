@@ -2,6 +2,7 @@ namespace sanguine.server
 
 const MAX_REQUEST_BYTES: u64 = 1048576
 const MAX_DRAIN_BYTES: u64 = 8388608
+const REQUEST_DEADLINE_NS: u64 = 10000000000
 
 pub struct ServerOptions {
     pub port: u16
@@ -23,6 +24,8 @@ fn status_text(status: u16) -> str {
         "OK"
     } else if status == 404u16 {
         "Not Found"
+    } else if status == 408u16 {
+        "Request Timeout"
     } else if status == 413u16 {
         "Content Too Large"
     } else {
@@ -42,13 +45,22 @@ fn send_text(fd: std.os.Fd, status: u16, content_type: str, body: str) needs { s
     send_response(fd, status, content_type, bytes.view_of())
 }
 
-fn reject(fd: std.os.Fd, status: u16) needs { std.os.Libc } {
+fn recv_before(fd: std.os.Fd, mut buf: [u8], deadline: u64) -> u64 needs { std.os.Libc } {
+    let wait_ms = std.os.remaining_ms(deadline, std.perf.now_ns())
+    let fds = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
+    if wait_ms == 0 || (std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), wait_ms) ?? 0) == 0 {
+        return 0
+    }
+    std.os.recv(fd, mut buf) ?? 0u64
+}
+
+fn reject(fd: std.os.Fd, status: u16, deadline: u64) needs { std.os.Libc } {
     send_text(fd, status, "text/plain; charset=utf-8", status_text(status))
     std.os.shutdown_write(fd) ?? ()
     let chunk = [0u8; 16384]
     let drained = 0u64
     while drained < MAX_DRAIN_BYTES {
-        let n = std.os.recv(fd, mut chunk) ?? 0u64
+        let n = recv_before(fd, mut chunk, deadline)
         if n == 0 {
             break
         }
@@ -77,26 +89,33 @@ fn body_length(head: str) -> Option<u64> {
     .Some(length ?? 0u64)
 }
 
-fn read_more(fd: std.os.Fd, mut bytes: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+fn read_more(fd: std.os.Fd, mut bytes: std.bytes.Bytes, deadline: u64) -> bool needs { std.os.Libc } {
     let chunk = [0u8; 16384]
-    let n = std.os.recv(fd, mut chunk) ?? 0u64
+    let n = recv_before(fd, mut chunk, deadline)
     bytes.push_bytes(chunk[0..n])
     n > 0
 }
 
+fn reject_unfinished(fd: std.os.Fd, received: u64, deadline: u64) needs { std.os.Libc } {
+    if std.perf.now_ns() >= deadline {
+        reject(fd, 408, deadline)
+    } else if received > 0 {
+        reject(fd, 400, deadline)
+    }
+}
+
 fn read_request(fd: std.os.Fd) -> Option<(str, str)> needs { std.os.Libc } {
+    let deadline = std.perf.now_ns() + REQUEST_DEADLINE_NS
     let bytes = std.bytes.Bytes.new()
     let head_end = 0u64
     let searched = 0u64
     while true {
         if bytes.len() >= MAX_REQUEST_BYTES {
-            reject(fd, 413)
+            reject(fd, 413, deadline)
             return .None
         }
-        if !read_more(fd, mut bytes) {
-            if !bytes.is_empty() {
-                reject(fd, 400)
-            }
+        if !read_more(fd, mut bytes, deadline) {
+            reject_unfinished(fd, bytes.len(), deadline)
             return .None
         }
         head_end = std.bytes.find(bytes.view_of(), searched, bytes.len(), "\r\n\r\n")
@@ -107,22 +126,22 @@ fn read_request(fd: std.os.Fd) -> Option<(str, str)> needs { std.os.Libc } {
     }
     let head = std.text.from_utf8_slice(bytes.view_range(0, head_end)) ?? ""
     let .Some(length) = body_length(head) else {
-        reject(fd, 400)
+        reject(fd, 400, deadline)
         return .None
     }
     let body_start = head_end + 4
     if length > MAX_REQUEST_BYTES || body_start + length > MAX_REQUEST_BYTES {
-        reject(fd, 413)
+        reject(fd, 413, deadline)
         return .None
     }
     while bytes.len() < body_start + length {
-        if !read_more(fd, mut bytes) {
-            reject(fd, 400)
+        if !read_more(fd, mut bytes, deadline) {
+            reject_unfinished(fd, bytes.len(), deadline)
             return .None
         }
     }
     let body = std.text.from_utf8_slice(bytes.view_range(body_start, body_start + length)) ?? {
-        reject(fd, 400)
+        reject(fd, 400, deadline)
         return .None
     }
     .Some((head.clone(), body.clone()))
