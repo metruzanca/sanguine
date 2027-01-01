@@ -1,200 +1,131 @@
 # Gothic, written in Blood
 
-Gothic is an experiment in writing a web application entirely in Blood and
-running its client half as plain JavaScript. There is no WebAssembly, no Go, and
-no npm dependency graph. A small compiler written in Blood reads a deliberately
-limited part of the language and emits ES modules that patch the DOM directly.
+Gothic is an experiment in building a web UI layer in Blood while delegating
+language compilation to Blood itself. Page code is normal Blood: state, update,
+draw, effects, JSON decoders and server state. A small JavaScript runtime owns
+DOM hydration, reconciliation, timers and server procedure calls.
 
-The same Blood view function renders HTML in a native Blood server and becomes
-DOM bindings in the browser. The browser adopts the server-rendered nodes during
-hydration, runs updates, calls typed server procedures, and loads one client
-module per page.
+There is no custom compiler, no Go, no WebAssembly and no npm dependency graph
+on the happy path.
 
 ```
-app.blood
+page.blood (ordinary Blood)
    |
-   |-- blood check ----------> native server (SSR, procedures)
+   |-- jfrolich/blood --emit js -----> ES modules + source maps + .d.ts
+   |                                      |
+   |                                      `--> gothic runtime (hydration, effects, RPC)
    |
-   `-- gothicc --------------> ES modules (DOM bindings, commands)
-                                  |
-                             runtime.js (hydration, update loop, transport)
+   `-- Blood 0.0.25 native ------------> server binary (SSR, state, procedures)
 ```
 
 ## Try it
 
-You need Blood 0.0.25 or newer, Clang for the native server, and Chrome or
-Chromium for the browser checks.
+Requirements: Blood 0.0.25 on `PATH`, Clang, Node and Chrome or Chromium. The
+JavaScript compiler is a pinned build of
+[`jfrolich/blood`](https://github.com/jfrolich/blood) at commit `35bed0d`; build
+it into this project's `.tools` directory once:
 
 ```sh
+mise run toolchain
 mise run build
 mise run serve:site      # http://localhost:8083
 mise run serve:counter   # http://localhost:8080
 mise run serve:todo      # http://localhost:8081
 mise run serve:greet     # http://localhost:8082
-mise run ci              # blood check, blood test, build, headless browser tests
+mise run ci              # check, Blood tests, build, headless browser tests
 ```
 
 All example servers bind to `0.0.0.0`.
 
-## What is here
+The fork's native backend currently rejects the generic view API, so its
+compiler is used for `--emit js` page builds, while server binaries and Blood
+tests use the installed Blood 0.0.25 toolchain. Both check the same page code.
 
-- `lexer.blood`, `parser.blood`, `ast.blood`: a lexer and recursive-descent
-  parser for the client subset, written in Blood.
-- `gen.blood`: JavaScript lowering, including direct DOM bindings for views and
-  command values for effects.
-- `main.blood`: the `gothicc` command line compiler.
-- `html.blood`: the native view builder and server HTML renderer. It emits the
-  comment markers used for hydration.
-- `cmd.blood`: command and update-step types shared with Blood's type checker.
-- `server.blood`: a small native HTTP/1.1 server for pages, assets and RPC.
-- `runtime.js`: the browser host. It handles hydration, keyed-free list updates,
-  branches, events, command lifetimes and JSON procedure calls. It is plain
-  JavaScript because it is the browser runtime generated code calls, not
-  application logic.
-- `examples/counter`: a server-owned counter. Increment and decrement commands
-  update the `CounterStore` service, and every page request renders its current
-  value.
-- `examples/todo`: tasks stored in the `TodoStore` service. Inputs and lists stay
-  interactive in the browser, while add and toggle commands persist on the
-  server and the next page request renders the saved list.
-- `examples/greet`: a typed request and response sent to a Blood procedure with
-  `gothic.cmd.call`.
-- `examples/site`: two routes, each with its own client entry module. The pages
-  reuse the counter and todo state services and their client modules, showing
-  route-level code splitting with the same server-backed apps.
+## The runtime API
 
-## A view in Blood, a binding in JavaScript
-
-This is the view from `examples/counter/app.blood`:
+Gothic follows the `ui` package's model-view-update shape:
 
 ```blood
-pub fn view(m: Model) -> gothic.html.View<Msg> {
-    gothic.html.main(
-        [gothic.html.class("counter")],
+pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
+    match msg {
+        .Inc => {
+            m.count += 1
+            cmds.call("change", std.json.encode(ChangeArgs { delta: 1 }), on_change, on_failure)
+        }
+        .Synced { count } => m.count = count
+        .Failed => {}
+    }
+}
+
+pub fn draw(m: Model) -> gothic.View<Msg> {
+    gothic.el(
+        "main",
+        [gothic.class("counter")],
         [
-            gothic.html.h1([], [gothic.html.text("Counter")]),
-            gothic.html.p([], [gothic.html.text(std.text.show(m.count))]),
-            gothic.html.button(
-                [gothic.html.attr("aria-label", "decrement"), gothic.html.on_click(Msg.Dec)],
-                [gothic.html.text("-")],
-            ),
+            gothic.el("h1", [], [gothic.text("Counter")]),
+            gothic.el("p", [], [gothic.text(std.text.show(m.count))]),
+            gothic.el("button", [gothic.on_click(Msg.Inc)], [gothic.text("+")]),
         ],
     )
 }
-```
 
-`blood check` type-checks it as ordinary Blood. The native server calls it and
-gets HTML. `gothicc` turns the same function into code shaped like this:
-
-```js
-export function view(__e, m) {
-  const __root = __g.el("main", [__g.attr("class", "counter")], [
-    __g.el("h1", [], [__g.textStatic("Counter")]),
-    __g.el("p", [], [__g.text(() => String(m.count))]),
-    __g.el("button", [
-      __g.attr("aria-label", "decrement"),
-      __g.on("click", () => __e.send({ __enum: "Msg", tag: "Dec" })),
-    ], [__g.textStatic("-")]),
-  ]);
-  return __g.model(__root, (__next) => { m = __next; });
+pub fn app() -> gothic.App<Model, Msg> {
+    gothic.App { init: init, draw: draw, update: update }
 }
 ```
 
-Static parts are built once. Dynamic text is a closure over the current model.
-Events send message values. Branch and list helpers keep their nodes and update
-only what changed. There is no virtual DOM and no second render pass.
+- `Effect<Msg>` values describe `Send`, `After` and `Call`. Update pushes them
+  into `Cmds`, and the runtime performs them after the update returns.
+- `View<Msg>` is ordinary data: text and elements with static attributes,
+  click messages and typed input mappings. The runtime hydrates server DOM and
+  reconciles later draws.
+- No compiler recognizes Gothic APIs. They are normal Blood declarations that
+  the JavaScript backend emits like any other library.
+- See [`docs/RUNTIME_API.md`](docs/RUNTIME_API.md) for the complete API.
 
-On the first page load the server markup is already there. `runtime.js` walks the
-compiled helpers alongside the existing DOM, attaches listeners, and adopts the
-nodes. If the shape does not match, it reports a hydration warning and falls back
-to a fresh client mount. The app root records `data-gothic-hydrated="true"` or
-`"false"` so the browser checks can verify which path ran.
+## Server rendering and state
 
-## Server state and real SSR
+The server runs the same `draw` function natively. It renders HTML with
+`gothic.render`, embeds current state as JSON, and the browser runtime hydrates
+that DOM. `CounterStore` and `TodoStore` are Blood services backed by
+`Shared<Mutex<...>>`; RPC handlers mutate them, and every subsequent page request
+renders the updated state.
 
-The page renderer runs on every request. `server.blood` receives a render
-closure and calls it with the request path. That closure reads the application's
-current state and returns a `gothic.server.Route`: the title, client module,
-initial JSON and freshly rendered body HTML.
+The browser tests verify that:
 
-Counter and todo keep their authoritative data in Blood services backed by
-`std.sync.Shared<std.sync.Mutex<...>>`:
+- a counter change survives a reload and appears in the server HTML
+- a todo added and toggled on the server is rendered into a fresh page and
+  hydrated with the populated list
+- a typed procedure round trip works
+- `/` loads `counter.js` without `todo.js`, `/tasks` loads `todo.js` without
+  `counter.js`, and no `.wasm` is requested
 
-```blood
-service TodoStore {
-    fn snapshot() -> TodoResult
-    fn add(text: str) -> TodoResult
-    fn toggle(index: u64) -> TodoResult
-}
+## Repository map
 
-layer TodoStore.Live: TodoStore {
-    let state: std.sync.Shared<std.sync.Mutex<TodoResult>> =
-        std.sync.Shared.new_mutex(TodoResult { items: [] })
+- `effect.blood`: `gothic.Effect`, `Cmds` and `RpcError`
+- `html.blood`: `View`, `Attr`, builders and the native HTML renderer
+- `app.blood`: `gothic.App`
+- `runtime.js`: browser hydration, reconciliation, effects and RPC
+- `server.blood`: small native HTTP/1.1 server for pages, nested assets and RPC
+- `examples/counter`: server-state counter page and store
+- `examples/counter_server`: native server binary for counter
+- `examples/todo`: server-state task list and store
+- `examples/todo_server`: native server binary for todo
+- `examples/greet`: typed RPC round trip
+- `examples/site`: two routes, separate client module graphs, shared stores
+- `scripts/toolchain.sh`: builds the pinned JS compiler into `.tools/blood`
+- `tests/browser.mjs`: headless Chrome checks
 
-    fn add(text: str) -> TodoResult {
-        std.sync.Shared.with_mutex(state, { mut s => {
-            s.items.push(Item { text: text.clone(), done: false })
-            s.clone()
-        } })
-    }
-}
-```
+## Limits
 
-The RPC handler mutates the same service. A browser command calls it, receives
-the new state as a message, and updates the client. A later `GET /` runs the
-process again, reads the service, renders the tasks into the HTML, and embeds
-matching initial JSON. The browser then hydrates that populated list. The browser
-tests verify both halves by checking the RPC response, fetching the next server
-HTML, and opening a fresh page against the persisted state.
-
-The site example uses the same two services behind two routes. `/` renders the
-counter state and loads `counter.js`; `/tasks` renders the todo state and loads
-`todo.js`.
-
-## Commands and procedures
-
-Updates are ordinary Blood functions. They can return a model directly, or a
-`gothic.cmd.Step` with a model and a command. `gothic.cmd.none`, `batch`, `after`
-and `call` are type-checked in Blood. `gothicc` lowers `call` and its success and
-failure closures to a JavaScript command object. The runtime performs the fetch,
-keeps an abort controller for the page lifetime, and turns the result into the
-message returned by the closure.
-
-`examples/greet/app.blood` declares JSON argument and result records and calls
-the `greet` procedure. `examples/greet/rpc.blood` decodes the request and encodes
-the response on the Blood server. There is no generated client stub in this
-experiment: the shared Blood types keep both sides honest, and a wrong field
-name fails `blood check` or JSON decoding.
-
-## Code splitting
-
-`examples/site` registers two routes in `server.blood`. Each route names one
-client module. `/` loads only `counter.js` and the shared `runtime.js`.
-`/tasks` loads only `todo.js` and the shared runtime. Both are the counter and
-todo client modules built from their own Blood sources, served under different
-names. The headless browser test asserts the requested asset names and also
-checks that no `.wasm` request is made.
-
-## Scope and limits
-
-This is an experiment, not a production framework. The compiler is intentionally
-narrow, and some gaps are deliberate:
-
-- The client subset, supported methods and view constructors are listed in
-  [`docs/CLIENT_SUBSET.md`](docs/CLIENT_SUBSET.md).
-- Server-only Blood lives beside client Blood, in separate files. `gothicc`
-  compiles a file as a client module; it does not yet analyze reachability or
-  accept multiple modules with imports.
-- Lists are indexed, not keyed. There are no subscriptions, streaming
-  procedures, keyed reconciliation or soft client-side routing yet.
-- The native server is a compact HTTP/1.1 implementation for small requests.
-  It reads one receive buffer, serves requests sequentially, and has no TLS.
-- Numbers use JavaScript's number model in the client subset. Fixed-width
-  overflow and the server's integer types are not reproduced in generated
-  JavaScript.
-- Generated modules are readable and debug-friendly, but source maps are not
-  emitted yet. Minification, caching and a file watcher are future work.
-
-What works is checked two ways: Blood tests cover the compiler, native views and
-model logic; `tests/browser.mjs` drives real servers with headless Chrome and
-checks hydration, events, lists, procedures and the per-route module graph.
+- The JS compiler is experimental and pinned to one commit. Updating it is a
+  deliberate toolchain change.
+- Native server builds use Blood 0.0.25 because the fork's native backend cannot
+  yet compile the generic view API.
+- The runtime uses a small keyed virtual DOM rather than generated DOM bindings.
+- Lists can be keyed with `gothic.keyed`; the example todo rows rely on stable
+  order and use positional reconciliation.
+- The native server reads one request buffer, serves requests sequentially and
+  has no TLS. It is for demos and tests, not production serving.
+- Streaming procedures, subscriptions, client-side routing and minification are
+  not implemented yet.

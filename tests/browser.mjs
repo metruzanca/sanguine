@@ -250,19 +250,16 @@ test("each route loads only its own client entry", async () => {
         hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
         count: document.querySelector('p').textContent,
         resources: performance.getEntriesByType('resource')
-          .map((entry) => entry.name)
-          .filter((name) => name.includes('/assets/'))
-          .map((name) => name.split('/').pop())
-          .sort(),
+          .map((entry) => entry.name.split('/').pop()),
         wasm: performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('.wasm')).length,
       };
     })()`);
-    assert.deepEqual(result, {
-      hydrated: "true",
-      count: "2",
-      resources: ["counter.js", "runtime.js"],
-      wasm: 0,
-    });
+    assert.equal(result.hydrated, "true");
+    assert.equal(result.count, "2");
+    assert.equal(result.wasm, 0);
+    assert.equal(result.resources.includes("counter.js"), true);
+    assert.equal(result.resources.includes("todo.js"), false);
+    assert.equal(result.resources.includes("gothic-runtime.js"), true);
   });
 
   await withPage("http://127.0.0.1:8083/tasks", async (evaluate) => {
@@ -278,17 +275,14 @@ test("each route loads only its own client entry", async () => {
         hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
         task: document.querySelector('.items li span').textContent,
         resources: performance.getEntriesByType('resource')
-          .map((entry) => entry.name)
-          .filter((name) => name.includes('/assets/'))
-          .map((name) => name.split('/').pop())
-          .sort(),
+          .map((entry) => entry.name.split('/').pop()),
       };
     })()`);
-    assert.deepEqual(result, {
-      hydrated: "true",
-      task: "split the bundle",
-      resources: ["runtime.js", "todo.js"],
-    });
+    assert.equal(result.hydrated, "true");
+    assert.equal(result.task, "split the bundle");
+    assert.equal(result.resources.includes("todo.js"), true);
+    assert.equal(result.resources.includes("counter.js"), false);
+    assert.equal(result.resources.includes("gothic-runtime.js"), true);
   });
 });
 

@@ -1,0 +1,18 @@
+namespace counter_server
+
+pub fn main() fails { std.os.Errno, std.sys.IoError } {
+    provide { std.sys.Host, std.os.Libc, counter.CounterStore.Live } {
+        let options = gothic.server.ServerOptions {
+            port: 8080
+            title: "Gothic counter"
+            app_path: "/assets/counter/counter.js"
+            runtime_path: "/assets/gothic-runtime.js"
+            asset_dir: "examples/counter/dist"
+        }
+        gothic.server.serve(
+            options,
+            { path => if path == "/" { .Some(counter.route("/assets/counter/counter.js")) } else { .None } },
+            { name, body => counter.handle_rpc(name, body) },
+        )?
+    }
+}

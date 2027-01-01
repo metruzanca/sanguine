@@ -1,113 +1,44 @@
-namespace gothic.html
+namespace gothic
+
+/// A view tree node. The native server renders it to HTML and the browser
+/// runtime hydrates and reconciles the same shape.
+pub enum View<Msg> {
+    Text { value: str }
+    Element { tag: str, key: str, attrs: Vec<Attr<Msg>>, children: Vec<View<Msg>> }
+}
 
 pub enum Attr<Msg> {
     Static { name: str, value: str }
     OnClick { msg: Msg }
-    Event { name: str }
-}
-
-pub struct InputEvent {
-    pub value: str
-    pub checked: bool
-}
-
-pub enum View<Msg> {
-    Text { value: str }
-    Element { tag: str, attrs: Vec<Attr<Msg>>, children: Vec<View<Msg>> }
-    Branch { cond: bool, then_children: Vec<View<Msg>>, else_children: Vec<View<Msg>> }
-    Fragment { children: Vec<View<Msg>> }
-    List { children: Vec<View<Msg>> }
+    OnInput { map: fn(str) -> Msg }
 }
 
 pub fn text<Msg>(value: str) -> View<Msg> {
     View.Text { value: value.clone() }
 }
 
-pub fn class<Msg>(name: str) -> Attr<Msg> {
-    Attr.Static { name: "class".clone(), value: name.clone() }
+pub fn el<Msg>(move tag: str, move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
+    View.Element { tag, key: "".clone(), attrs, children }
+}
+
+pub fn keyed<Msg>(move key: str, move tag: str, move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
+    View.Element { tag, key, attrs, children }
 }
 
 pub fn attr<Msg>(name: str, value: str) -> Attr<Msg> {
     Attr.Static { name: name.clone(), value: value.clone() }
 }
 
+pub fn class<Msg>(name: str) -> Attr<Msg> {
+    Attr.Static { name: "class".clone(), value: name.clone() }
+}
+
 pub fn on_click<Msg>(move msg: Msg) -> Attr<Msg> {
     Attr.OnClick { msg }
 }
 
-pub fn on_input<Msg>(_handler: (InputEvent) -> Msg) -> Attr<Msg> {
-    Attr.Event { name: "input".clone() }
-}
-
-pub fn each<T, Msg>(items: Vec<T>, render: (T, u64) -> View<Msg>) -> View<Msg> {
-    let children: Vec<View<Msg>> = []
-    let i: u64 = 0
-    for item in items {
-        children.push(render(item, i))
-        i = i + 1
-    }
-    View.List { children }
-}
-
-pub fn element<Msg>(move tag: str, move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag, attrs, children }
-}
-
-pub fn div<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "div".clone(), attrs, children }
-}
-
-
-pub fn nav<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "nav".clone(), attrs, children }
-}
-
-pub fn a<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "a".clone(), attrs, children }
-}
-
-pub fn main<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "main".clone(), attrs, children }
-}
-
-pub fn section<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "section".clone(), attrs, children }
-}
-
-pub fn h1<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "h1".clone(), attrs, children }
-}
-
-pub fn h2<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "h2".clone(), attrs, children }
-}
-
-pub fn p<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "p".clone(), attrs, children }
-}
-
-pub fn span<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "span".clone(), attrs, children }
-}
-
-pub fn button<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "button".clone(), attrs, children }
-}
-
-pub fn input<Msg>(move attrs: Vec<Attr<Msg>>) -> View<Msg> {
-    View.Element { tag: "input".clone(), attrs, children: [] }
-}
-
-pub fn ul<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "ul".clone(), attrs, children }
-}
-
-pub fn li<Msg>(move attrs: Vec<Attr<Msg>>, move children: Vec<View<Msg>>) -> View<Msg> {
-    View.Element { tag: "li".clone(), attrs, children }
-}
-
-pub fn if_<Msg>(cond: bool, move then_children: Vec<View<Msg>>, move else_children: Vec<View<Msg>>) -> View<Msg> {
-    View.Branch { cond, then_children, else_children }
+pub fn on_input<Msg>(map: fn(str) -> Msg) -> Attr<Msg> {
+    Attr.OnInput { map }
 }
 
 fn escape_html(text: str) -> str {
@@ -135,59 +66,34 @@ fn escape_html(text: str) -> str {
 fn render_attrs<Msg>(attrs: Vec<Attr<Msg>>, mut out: str) {
     for attr in attrs {
         match attr {
-            .Static { name, value } => {
-                out.push(" ${name}=\"${escape_html(value)}\"")
-            }
-            .OnClick { msg: _ } => {
-                out.push(" data-gothic-on-click")
-            }
-            .Event { name } => {
-                out.push(" data-gothic-on-${name}")
-            }
+            .Static { name, value } => out.push(" ${name}=\"${escape_html(value)}\"")
+            .OnClick { .. } => {}
+            .OnInput { .. } => {}
         }
     }
+}
+
+fn is_void_tag(tag: str) -> bool {
+    tag == "input" || tag == "img" || tag == "hr" || tag == "br"
 }
 
 fn render_view<Msg>(view: View<Msg>, mut out: str) {
     match view {
         .Text { value } => out.push(escape_html(value)),
-        .Element { tag, attrs, children } => {
+        .Element { tag, key, attrs, children } => {
             out.push("<${tag}")
+            if key.len() > 0 {
+                out.push(" data-gothic-key=\"${escape_html(key)}\"")
+            }
             render_attrs(attrs, mut out)
             out.push(">")
+            if is_void_tag(tag) {
+                return
+            }
             for child in children {
                 render_view(child, mut out)
             }
             out.push("</${tag}>")
-        }
-        .Branch { cond, then_children, else_children } => {
-            out.push("<!--g:if-->")
-            if cond {
-                out.push("<!--g:if:then-->")
-                for child in then_children {
-                    render_view(child, mut out)
-                }
-            } else {
-                out.push("<!--g:if:else-->")
-                for child in else_children {
-                    render_view(child, mut out)
-                }
-            }
-            out.push("<!--g:if:end-->")
-        }
-        .Fragment { children } => {
-            for child in children {
-                render_view(child, mut out)
-            }
-        }
-        .List { children } => {
-            out.push("<!--g:each-->")
-            for child in children {
-                out.push("<!--g:row-->")
-                render_view(child, mut out)
-                out.push("<!--g:row:end-->")
-            }
-            out.push("<!--g:each:end-->")
         }
     }
 }
@@ -201,10 +107,6 @@ pub fn render<Msg>(view: View<Msg>) -> str {
 enum TestMsg { N }
 
 test "renders escaped html" {
-    let view: View<TestMsg> = View.Element {
-        tag: "p",
-        attrs: [Attr.Static { name: "class", value: "note" }],
-        children: [View.Text { value: "a < b" }],
-    }
+    let view: View<TestMsg> = gothic.el("p", [gothic.attr("class", "note")], [gothic.text("a < b")])
     assert render(view) == "<p class=\"note\">a &lt; b</p>"
 }

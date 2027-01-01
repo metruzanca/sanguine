@@ -1,3 +1,7 @@
+[tasks.toolchain]
+description = "Build the pinned jfrolich/blood JavaScript compiler into .tools/blood"
+run = "bash scripts/toolchain.sh"
+
 [tasks.check]
 description = "Type-check the Blood workspace"
 run = "blood check"
@@ -7,7 +11,7 @@ description = "Run the Blood test suite"
 run = "blood test"
 
 [tasks.build]
-description = "Compile the client compiler, client modules, runtime, and example servers"
+description = "Compile page modules with the vendored JS compiler and servers with Blood 0.0.25"
 run = "bash scripts/build.sh"
 
 [tasks."test:browser"]

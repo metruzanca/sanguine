@@ -1,0 +1,10 @@
+Package {
+    name: "todo_server"
+    version: "0.1.0"
+    entry: "todo_server.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "gothic", source: .Path { path: "../.." }, allow_ffi: true }
+        Dep { name: "todo", source: .Path { path: "../todo" }, allow_ffi: true }
+    ]
+}

@@ -1,0 +1,53 @@
+namespace gothic
+
+/// One effect requested by update. The shape follows ui.Effect: update only
+/// produces values, and the runtime performs them after the update returns.
+pub enum Effect<Msg> {
+    Send { msg: Msg }
+    After { delay: u64, msg: Msg }
+    Call {
+        name: str
+        args: str
+        ok: fn(str) -> Msg
+        fail: fn(str) -> Msg
+    }
+}
+
+/// Command sink passed to the app's update function.
+pub struct Cmds<Msg> {
+    pub effects: Vec<Effect<Msg>> = []
+}
+
+pub fn Cmds.new<Msg>() -> Cmds<Msg> {
+    Cmds {}
+}
+
+pub fn Cmds.push<Msg>(mut c: Cmds<Msg>, move effect: Effect<Msg>) {
+    c.effects.push(move effect)
+}
+
+pub fn Cmds.send<Msg>(mut c: Cmds<Msg>, move msg: Msg) {
+    c.effects.push(.Send { msg })
+}
+
+pub fn Cmds.after<Msg>(mut c: Cmds<Msg>, delay: u64, move msg: Msg) {
+    c.effects.push(.After { delay, msg })
+}
+
+/// Calls a server procedure. `args` is JSON text. `ok` receives the result's
+/// JSON text and `fail` receives an error object `{ "status": .., "message": .. }`.
+pub fn Cmds.call<Msg>(
+    mut c: Cmds<Msg>,
+    name: str,
+    args: str,
+    ok: fn(str) -> Msg,
+    fail: fn(str) -> Msg,
+) {
+    c.effects.push(.Call { name: name.clone(), args: args.clone(), ok, fail })
+}
+
+@derive(std.Json)
+pub struct RpcError {
+    pub status: u64
+    pub message: str
+}

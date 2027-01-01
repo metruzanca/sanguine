@@ -1,0 +1,9 @@
+namespace gothic
+
+/// The functions the browser runtime needs from a compiled page module.
+/// `main()` in a page returns this value.
+pub struct App<Model, Msg> {
+    pub init: fn(str) -> Model
+    pub draw: fn(Model) -> View<Msg>
+    pub update: fn(mut Model, move Msg, mut Cmds<Msg>) -> ()
+}

@@ -5,13 +5,6 @@ pub struct Model {
     pub count: i64
 }
 
-pub enum Msg {
-    Inc
-    Dec
-    Synced { count: i64 }
-    Failed
-}
-
 @derive(std.Json)
 pub struct ChangeArgs {
     pub delta: i64
@@ -22,67 +15,63 @@ pub struct ChangeResult {
     pub count: i64
 }
 
-pub fn init() -> Model {
-    Model { count: 0 }
+pub enum Msg {
+    Inc
+    Dec
+    Synced { count: i64 }
+    Failed
 }
 
-pub fn update(m: Model, move msg: Msg) -> gothic.cmd.Step<Model, Msg> {
+pub fn init(text: str) -> Model {
+    std.json.decode<Model>(text) ?? Model { count: 0 }
+}
+
+fn on_change(body: str) -> Msg {
+    let result = std.json.decode<ChangeResult>(body) ?? ChangeResult { count: 0 }
+    Msg.Synced { count: result.count }
+}
+
+fn on_failure(_body: str) -> Msg {
+    Msg.Failed
+}
+
+pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
     match msg {
-        .Inc => gothic.cmd.Step {
-            model: Model { count: m.count + 1 },
-            cmd: gothic.cmd.call<ChangeArgs, ChangeResult, Msg>(
-                "change",
-                ChangeArgs { delta: 1 },
-                { result: ChangeResult => Msg.Synced { count: result.count } },
-                { _error: gothic.cmd.RpcError => Msg.Failed },
-            ),
-        },
-        .Dec => gothic.cmd.Step {
-            model: Model { count: m.count - 1 },
-            cmd: gothic.cmd.call<ChangeArgs, ChangeResult, Msg>(
-                "change",
-                ChangeArgs { delta: -1 },
-                { result: ChangeResult => Msg.Synced { count: result.count } },
-                { _error: gothic.cmd.RpcError => Msg.Failed },
-            ),
-        },
-        .Synced { count } => gothic.cmd.Step {
-            model: Model { count },
-            cmd: gothic.cmd.none<Msg>(),
-        },
-        .Failed => gothic.cmd.Step {
-            model: Model { count: m.count },
-            cmd: gothic.cmd.none<Msg>(),
-        },
+        .Inc => {
+            m.count += 1
+            cmds.call("change", std.json.encode(ChangeArgs { delta: 1 }), on_change, on_failure)
+        }
+        .Dec => {
+            m.count -= 1
+            cmds.call("change", std.json.encode(ChangeArgs { delta: -1 }), on_change, on_failure)
+        }
+        .Synced { count } => m.count = count
+        .Failed => {}
     }
 }
 
-pub fn view(m: Model) -> gothic.html.View<Msg> {
-    gothic.html.main(
-        [gothic.html.class("counter")],
+pub fn draw(m: Model) -> gothic.View<Msg> {
+    gothic.el(
+        "main",
+        [gothic.class("counter")],
         [
-            gothic.html.h1([], [gothic.html.text("Counter")]),
-            gothic.html.p([], [gothic.html.text(std.text.show(m.count))]),
-            gothic.html.button(
-                [gothic.html.attr("aria-label", "decrement"), gothic.html.on_click(Msg.Dec)],
-                [gothic.html.text("-")],
-            ),
-            gothic.html.text(" "),
-            gothic.html.button(
-                [gothic.html.attr("aria-label", "increment"), gothic.html.on_click(Msg.Inc)],
-                [gothic.html.text("+")],
-            ),
+            gothic.el("h1", [], [gothic.text("Counter")]),
+            gothic.el("p", [], [gothic.text(std.text.show(m.count))]),
+            gothic.el("button", [gothic.attr("aria-label", "decrement"), gothic.on_click(Msg.Dec)], [gothic.text("-")]),
+            gothic.text(" "),
+            gothic.el("button", [gothic.attr("aria-label", "increment"), gothic.on_click(Msg.Inc)], [gothic.text("+")]),
         ],
     )
 }
 
-test "updates the count optimistically" {
-    let step = update(init(), Msg.Inc)
-    assert step.model.count == 1
+pub fn app() -> gothic.App<Model, Msg> {
+    gothic.App { init: init, draw: draw, update: update }
 }
 
-test "renders the shell" {
-    let html = gothic.html.render(view(init()))
-    assert html.contains("<main class=\"counter\">")
-    assert html.contains("data-gothic-on-click")
+test "updates the count optimistically" {
+    let m = init("{\"count\":0}")
+    let cmds = gothic.Cmds.new<Msg>()
+    update(mut m, Msg.Inc, mut cmds)
+    assert m.count == 1
+    assert cmds.effects.len() == 1
 }

@@ -15,7 +15,7 @@ pub fn main() fails { std.os.Errno, std.sys.IoError } {
         let options = gothic.server.ServerOptions {
             port: 8083
             title: "Gothic site".clone()
-            app_path: "/assets/counter.js".clone()
+            app_path: "/assets/counter/counter.js".clone()
             runtime_path: "/assets/runtime.js".clone()
             asset_dir: "examples/site/dist".clone()
         }
@@ -23,9 +23,9 @@ pub fn main() fails { std.os.Errno, std.sys.IoError } {
             options,
             { path =>
                 if path == "/" {
-                    .Some(counter.route("/assets/counter.js"))
+                    .Some(counter.route("/assets/counter/counter.js"))
                 } else if path == "/tasks" {
-                    .Some(todo.route("/assets/todo.js"))
+                    .Some(todo.route("/assets/todo/todo.js"))
                 } else {
                     .None
                 }

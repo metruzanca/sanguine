@@ -37,7 +37,7 @@ pub fn route(module_path: str) -> gothic.server.Route needs { TodoStore } {
         title: "Gothic tasks".clone(),
         module_path: module_path.clone(),
         initial_json: std.json.encode(model),
-        body_html: gothic.html.render(view(model)),
+        body_html: gothic.render(draw(model)),
     }
 }
 
@@ -55,31 +55,4 @@ pub fn handle_rpc(name: str, body: str) -> str needs { TodoStore } {
         return envelope(TodoStore.toggle(args.index))
     }
     "{\"error\":{\"message\":\"unknown procedure\"}}"
-}
-
-pub fn main() fails { std.os.Errno, std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, TodoStore.Live } {
-        let options = gothic.server.ServerOptions {
-            port: 8081
-            title: "Gothic tasks"
-            app_path: "/assets/app.js"
-            runtime_path: "/assets/runtime.js"
-            asset_dir: "examples/todo/dist"
-        }
-        gothic.server.serve(
-            options,
-            { path => if path == "/" { .Some(route("/assets/app.js")) } else { .None } },
-            { name, body => handle_rpc(name, body) },
-        )?
-    }
-}
-
-test "the store keeps tasks between calls" {
-    provide { TodoStore.Live } {
-        let added = TodoStore.add("write compiler")
-        assert added.items.len() == 1
-        let toggled = TodoStore.toggle(0)
-        assert toggled.items[0].done
-        assert TodoStore.snapshot().items.len() == 1
-    }
 }

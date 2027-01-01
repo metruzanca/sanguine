@@ -23,59 +23,70 @@ pub enum Msg {
     Failed { message: str }
 }
 
-pub fn init() -> Model {
+pub fn initial() -> Model {
     Model { draft: "", reply: "Type a name and ask the Blood server." }
 }
 
-pub fn update(m: Model, move msg: Msg) -> gothic.cmd.Step<Model, Msg> {
-    match move msg {
-        .Draft { value } => gothic.cmd.Step {
-            model: Model { draft: value, reply: m.reply.clone() },
-            cmd: gothic.cmd.none<Msg>(),
-        },
-        .Send => gothic.cmd.Step {
-            model: Model { draft: m.draft.clone(), reply: "Asking the server...".clone() },
-            cmd: gothic.cmd.call<GreetArgs, GreetResult, Msg>(
-                "greet",
-                GreetArgs { name: m.draft.clone() },
-                { result: GreetResult => Msg.Replied { message: result.message.clone() } },
-                { error: gothic.cmd.RpcError => Msg.Failed { message: error.message.clone() } },
-            ),
-        },
-        .Replied { message } => gothic.cmd.Step {
-            model: Model { draft: m.draft.clone(), reply: message },
-            cmd: gothic.cmd.none<Msg>(),
-        },
-        .Failed { message } => gothic.cmd.Step {
-            model: Model { draft: m.draft.clone(), reply: message },
-            cmd: gothic.cmd.none<Msg>(),
-        },
+pub fn init(text: str) -> Model {
+    std.json.decode<Model>(text) ?? initial()
+}
+
+fn on_draft(value: str) -> Msg {
+    Msg.Draft { value: value.clone() }
+}
+
+fn on_greeted(body: str) -> Msg {
+    let result = std.json.decode<GreetResult>(body) ?? GreetResult { message: "".clone() }
+    Msg.Replied { message: result.message }
+}
+
+fn on_failure(body: str) -> Msg {
+    let error = std.json.decode<gothic.RpcError>(body) ?? gothic.RpcError { status: 0, message: "request failed".clone() }
+    Msg.Failed { message: error.message }
+}
+
+pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
+    match msg {
+        .Draft { value } => m.draft = value
+        .Send => {
+            m.reply = "Asking the server..."
+            cmds.call("greet", std.json.encode(GreetArgs { name: m.draft.clone() }), on_greeted, on_failure)
+        }
+        .Replied { message } => m.reply = message
+        .Failed { message } => m.reply = "Could not reach the server: ${message}"
     }
 }
 
-pub fn view(m: Model) -> gothic.html.View<Msg> {
-    gothic.html.main(
-        [gothic.html.class("greet")],
+pub fn draw(m: Model) -> gothic.View<Msg> {
+    gothic.el(
+        "main",
+        [gothic.class("greet")],
         [
-            gothic.html.h1([], [gothic.html.text("A Blood procedure")]),
-            gothic.html.div(
-                [gothic.html.class("composer")],
+            gothic.el("h1", [], [gothic.text("A Blood procedure")]),
+            gothic.el(
+                "div",
+                [gothic.class("composer")],
                 [
-                    gothic.html.input([
-                        gothic.html.attr("placeholder", "Name"),
-                        gothic.html.attr("value", m.draft),
-                        gothic.html.on_input({ e => Msg.Draft { value: e.value.clone() } }),
-                    ]),
-                    gothic.html.button([gothic.html.on_click(Msg.Send)], [gothic.html.text("Greet")]),
+                    gothic.el("input", [
+                        gothic.attr("placeholder", "Name"),
+                        gothic.attr("value", m.draft),
+                        gothic.on_input(on_draft),
+                    ], []),
+                    gothic.el("button", [gothic.on_click(Msg.Send)], [gothic.text("Greet")]),
                 ],
             ),
-            gothic.html.p([gothic.html.class("reply")], [gothic.html.text(m.reply)]),
+            gothic.el("p", [gothic.class("reply")], [gothic.text(m.reply)]),
         ],
     )
 }
 
+pub fn app() -> gothic.App<Model, Msg> {
+    gothic.App { init: init, draw: draw, update: update }
+}
+
 test "a draft updates the model" {
-    let m = init()
-    let step = update(m, Msg.Draft { value: "Ada".clone() })
-    assert step.model.draft == "Ada"
+    let m = init("{}")
+    let cmds = gothic.Cmds.new<Msg>()
+    update(mut m, Msg.Draft { value: "Ada".clone() }, mut cmds)
+    assert m.draft == "Ada"
 }

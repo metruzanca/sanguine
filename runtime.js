@@ -1,546 +1,299 @@
-// Gothic browser runtime. Generated modules import these helpers. This file
-// owns DOM creation, hydration, and the update loop. It contains no
-// application logic.
+// Gothic browser runtime. It hydrates a view tree produced by compiled Blood,
+// reconciles later draws, and executes gothic.Effect values. No compiler
+// output is tied to this file: apps only expose init/draw/update.
 
-let hydrating = false;
-
-function hydrationError(message) {
-  return new Error(`gothic hydration: ${message}`);
+function textVNode(raw) {
+  return { kind: "text", value: raw.value == null ? "" : String(raw.value), dom: null };
 }
 
-function takeHydrated(parent) {
-  const node = parent.__gothicCursor;
-  if (!node) throw hydrationError("expected a node, found none");
-  parent.__gothicCursor = node.nextSibling;
-  return node;
-}
-
-function expectHydratedComment(parent, value) {
-  const node = takeHydrated(parent);
-  if (node.nodeType !== 8 || node.nodeValue !== value) {
-    throw hydrationError(`expected comment ${value}, found ${node.nodeValue ?? node.nodeName}`);
-  }
-  return node;
-}
-
-function matchingCommentEnd(parent, open, close) {
-  let depth = 0;
-  let node = parent.__gothicCursor;
-  while (node) {
-    if (node.nodeType === 8) {
-      if (node.nodeValue === open) depth++;
-      else if (node.nodeValue === close) {
-        if (depth === 0) return node;
-        depth--;
-      }
-    }
-    node = node.nextSibling;
-  }
-  return null;
-}
-
-function removeBetween(start, end) {
-  let node = start;
-  while (node && node !== end) {
-    const next = node.nextSibling;
-    node.remove();
-    node = next;
-  }
-}
-
-function attrDescriptor(kind, name, value) {
-  return { kind, name, value };
-}
-
-export function textStatic(value) {
+function toVNode(raw) {
+  if (!raw || typeof raw !== "object") return textVNode({ value: raw == null ? "" : raw });
+  if (raw.$ === "Text") return textVNode(raw);
+  const children = [];
+  for (const child of raw.children || []) children.push(toVNode(child));
   return {
-    mount(parent, before) {
-      if (hydrating) {
-        const node = takeHydrated(parent);
-        if (node.nodeType !== 3) throw hydrationError("expected a text node");
-        this.node = node;
-        return;
-      }
-      this.node = document.createTextNode(String(value));
-      parent.insertBefore(this.node, before);
-    },
-    update() {},
-    dispose() {
-      if (this.node) this.node.remove();
-    },
-  };
-}
-
-export function text(getter) {
-  return {
-    mount(parent, before) {
-      if (hydrating) {
-        const node = takeHydrated(parent);
-        if (node.nodeType !== 3) throw hydrationError("expected a text node");
-        this.node = node;
-        return;
-      }
-      this.node = document.createTextNode(String(getter()));
-      parent.insertBefore(this.node, before);
-    },
-    update() {
-      this.node.nodeValue = String(getter());
-    },
-    dispose() {
-      if (this.node) this.node.remove();
-    },
-  };
-}
-
-export function attr(name, value) {
-  return attrDescriptor("static", name, value);
-}
-
-export function attrLive(name, getter) {
-  return attrDescriptor("live", name, (() => getter()));
-}
-
-function applyAttribute(el, name, value) {
-  if (value == null || value === false) {
-    el.removeAttribute(name);
-    return;
-  }
-  if (name === "checked" || name === "selected" || name === "disabled" || name === "hidden") {
-    if (value) el.setAttribute(name, "");
-    else el.removeAttribute(name);
-    return;
-  }
-  const next = String(value);
-  if (name === "value" && "value" in el) {
-    if (el.value !== next) el.value = next;
-  }
-  if (el.getAttribute(name) !== next) el.setAttribute(name, next);
-}
-
-export function on(event, handler) {
-  return attrDescriptor("event", event, handler);
-}
-
-export function onInput(handler) {
-  return attrDescriptor("event", "input", (event) => {
-    const target = event.target;
-    handler({ value: target && target.value != null ? String(target.value) : "", checked: !!(target && target.checked) });
-  });
-}
-
-function bindAttrs(dom, attrs, listeners) {
-  for (const item of attrs) {
-    if (item.kind === "static") applyAttribute(dom, item.name, item.value);
-    else if (item.kind === "live") applyAttribute(dom, item.name, item.value());
-    else if (item.kind === "event") {
-      const controller = new AbortController();
-      dom.addEventListener(item.name, item.value, { signal: controller.signal });
-      listeners.push(controller);
-    }
-  }
-}
-
-export function el(tag, attrs, children) {
-  const listeners = [];
-  return {
-    dom: null,
-    mount(parent, before) {
-      if (hydrating) {
-        const dom = takeHydrated(parent);
-        if (dom.nodeType !== 1 || dom.tagName.toLowerCase() !== tag.toLowerCase()) {
-          throw hydrationError(`expected <${tag}>, found <${dom.nodeName.toLowerCase()}>`);
-        }
-        this.dom = dom;
-        bindAttrs(dom, attrs, listeners);
-        dom.__gothicCursor = dom.firstChild;
-        try {
-          for (const child of children) child.mount(dom, null);
-          if (dom.__gothicCursor) throw hydrationError(`leftover nodes inside <${tag}>`);
-        } finally {
-          dom.__gothicCursor = null;
-        }
-        return;
-      }
-      const dom = document.createElement(tag);
-      this.dom = dom;
-      bindAttrs(dom, attrs, listeners);
-      for (const child of children) child.mount(dom, null);
-      parent.insertBefore(dom, before);
-    },
-    update() {
-      for (const item of attrs) {
-        if (item.kind === "live") applyAttribute(this.dom, item.name, item.value());
-      }
-      for (const child of children) child.update();
-    },
-    dispose() {
-      for (const controller of listeners) controller.abort();
-      for (const child of children) child.dispose();
-      if (this.dom) this.dom.remove();
-    },
-  };
-}
-
-export function frag(children) {
-  return {
+    kind: "element",
+    tag: String(raw.tag || "div").toLowerCase(),
+    key: raw.key == null ? "" : String(raw.key),
+    attrs: raw.attrs || [],
     children,
-    mount(parent, before) {
-      if (hydrating) {
-        for (const child of children) child.mount(parent, null);
-        return;
-      }
-      for (const child of children) child.mount(parent, before);
-    },
-    update() {
-      for (const child of children) child.update();
-    },
-    dispose() {
-      for (const child of children) child.dispose();
-    },
+    dom: null,
   };
 }
 
-export function branch(test, buildThen, buildElse) {
-  return {
-    current: null,
-    currentView: null,
-    mount(parent, before) {
-      this.parent = parent;
-      this.buildThen = buildThen;
-      this.buildElse = buildElse;
-      if (hydrating) {
-        const start = expectHydratedComment(parent, "g:if");
-        const marker = takeHydrated(parent);
-        if (marker.nodeType !== 8 || (marker.nodeValue !== "g:if:then" && marker.nodeValue !== "g:if:else")) {
-          throw hydrationError("expected a branch marker");
-        }
-        const serverBranch = marker.nodeValue === "g:if:then" ? "then" : "else";
-        const end = matchingCommentEnd(parent, "g:if", "g:if:end");
-        if (!end) throw hydrationError("missing end of branch");
-        const contentStart = marker.nextSibling;
-        marker.remove();
-        this.start = start;
-        this.end = end;
-        const want = test() ? "then" : "else";
-        this.current = want;
-        const view = want === "then" ? buildThen() : buildElse();
-        this.currentView = view;
-        if (serverBranch === want) {
-          parent.__gothicCursor = contentStart;
-          view.mount(parent, end);
-          if (parent.__gothicCursor !== end) throw hydrationError("branch content did not end at its marker");
-          parent.__gothicCursor = end.nextSibling;
-        } else {
-          removeBetween(contentStart, end);
-          parent.__gothicCursor = end.nextSibling;
-          const was = hydrating;
-          hydrating = false;
-          try {
-            view.mount(parent, end);
-          } finally {
-            hydrating = was;
-          }
-        }
-        return;
-      }
-      const start = document.createComment("g:if");
-      const end = document.createComment("g:if:end");
-      this.start = start;
-      this.end = end;
-      parent.insertBefore(start, before);
-      parent.insertBefore(end, before);
-      this.set(test() ? "then" : "else", buildThen, buildElse);
-    },
-    set(next, buildThen, buildElse) {
-      if (this.current === next && this.currentView) return;
-      if (this.currentView) {
-        this.currentView.dispose();
-        this.currentView = null;
-      }
-      this.current = next;
-      const view = next === "then" ? buildThen() : buildElse();
-      this.currentView = view;
-      view.mount(this.parent, this.end);
-    },
-    update() {
-      this.set(test() ? "then" : "else", this.buildThen, this.buildElse);
-      if (this.currentView) this.currentView.update();
-    },
-    dispose() {
-      if (this.currentView) this.currentView.dispose();
-      this.currentView = null;
-      if (this.start) this.start.remove();
-      if (this.end) this.end.remove();
-    },
-  };
+function childKey(vnode, index) {
+  if (vnode.kind === "element" && vnode.key) return `k:${vnode.key}`;
+  return `i:${index}`;
 }
 
-export function row(root, set) {
-  return {
-    mount(parent, before) {
-      root.mount(parent, before);
-    },
-    updateItem(nextItem, nextIndex) {
-      set(nextItem, nextIndex);
-      root.update();
-    },
-    dispose() {
-      root.dispose();
-    },
-  };
+function applyAttributes(dom, vnode) {
+  const previous = dom.__gothicAttrs || new Map();
+  const next = new Map();
+  for (const attr of vnode.attrs || []) {
+    if (attr.$ === "Static") next.set(attr.name, attr.value == null ? "" : String(attr.value));
+  }
+  for (const name of previous.keys()) {
+    if (!next.has(name)) dom.removeAttribute(name);
+  }
+  for (const [name, value] of next) {
+    if (name === "value") {
+      if ("value" in dom && dom.value !== value) dom.value = value;
+      if (dom.getAttribute(name) !== value) dom.setAttribute(name, value);
+    } else if (dom.getAttribute(name) !== value) {
+      dom.setAttribute(name, value);
+    }
+  }
+  dom.__gothicAttrs = next;
 }
 
-export function each(getItems, buildRow) {
-  return {
-    rows: [],
-    mount(parent, before) {
-      this.parent = parent;
-      this.rows = [];
-      if (hydrating) {
-        const start = expectHydratedComment(parent, "g:each");
-        const end = matchingCommentEnd(parent, "g:each", "g:each:end");
-        if (!end) throw hydrationError("missing end of list");
-        this.start = start;
-        this.end = end;
-        const items = getItems() || [];
-        let index = 0;
-        while (parent.__gothicCursor && parent.__gothicCursor !== end) {
-          const rowStart = expectHydratedComment(parent, "g:row");
-          const rowEnd = matchingCommentEnd(parent, "g:row", "g:row:end");
-          if (!rowEnd) throw hydrationError("missing end of row");
-          if (index < items.length) {
-            const view = buildRow(items[index], index);
-            parent.__gothicCursor = rowStart.nextSibling;
-            view.mount(parent, rowEnd);
-            if (parent.__gothicCursor !== rowEnd) throw hydrationError("row content did not end at its marker");
-            parent.__gothicCursor = rowEnd.nextSibling;
-            this.rows.push({ start: rowStart, end: rowEnd, view });
-            index++;
-          } else {
-            const after = rowEnd.nextSibling;
-            removeBetween(rowStart, after);
-            parent.__gothicCursor = after;
-          }
-        }
-        parent.__gothicCursor = end.nextSibling;
-        if (index < items.length) {
-          const was = hydrating;
-          hydrating = false;
-          try {
-            while (index < items.length) {
-              this.addRow(items[index], index);
-              index++;
-            }
-          } finally {
-            hydrating = was;
-          }
-        }
-        return;
-      }
-      this.start = document.createComment("g:each");
-      this.end = document.createComment("g:each:end");
-      parent.insertBefore(this.start, before);
-      parent.insertBefore(this.end, before);
-      this.refresh();
-    },
-    addRow(item, index) {
-      const start = document.createComment("g:row");
-      const end = document.createComment("g:row:end");
-      this.parent.insertBefore(start, this.end);
-      this.parent.insertBefore(end, this.end);
-      const view = buildRow(item, index);
-      view.mount(this.parent, end);
-      const entry = { start, end, view };
-      this.rows.push(entry);
-      return entry;
-    },
-    removeRow(entry) {
-      entry.view.dispose();
-      entry.start.remove();
-      entry.end.remove();
-    },
-    refresh() {
-      const items = getItems() || [];
-      while (this.rows.length > items.length) {
-        const entry = this.rows.pop();
-        this.removeRow(entry);
-      }
-      for (let i = 0; i < items.length; i++) {
-        if (i < this.rows.length) this.rows[i].view.updateItem(items[i], i);
-        else this.addRow(items[i], i);
-      }
-    },
-    update() {
-      this.refresh();
-    },
-    dispose() {
-      for (const entry of this.rows) this.removeRow(entry);
-      this.rows = [];
-      if (this.start) this.start.remove();
-      if (this.end) this.end.remove();
-    },
-  };
+function syncListeners(dom, vnode, dispatch) {
+  const handlers = (dom.__gothicHandlers ||= {});
+  handlers.click = null;
+  handlers.input = null;
+  handlers.submit = null;
+  for (const attr of vnode.attrs || []) {
+    if (attr.$ === "OnClick") {
+      const msg = attr.msg;
+      handlers.click = () => dispatch(msg);
+    } else if (attr.$ === "OnInput") {
+      const map = attr.map;
+      handlers.input = (event) => {
+        const target = event.target;
+        dispatch(map(target && target.value != null ? String(target.value) : ""));
+      };
+    }
+  }
+  const attached = (dom.__gothicListeners ||= {});
+  for (const eventName of ["click", "input"]) {
+    if (!attached[eventName] && handlers[eventName]) {
+      dom.addEventListener(eventName, (event) => {
+        const handler = dom.__gothicHandlers && dom.__gothicHandlers[eventName];
+        if (handler) handler(event);
+      });
+      attached[eventName] = true;
+    }
+  }
 }
 
-export function model(root, set) {
-  return {
-    mount(parent, before) {
-      root.mount(parent, before);
-    },
-    update(next) {
-      set(next);
-      root.update();
-    },
-    dispose() {
-      root.dispose();
-    },
-  };
+function createNode(vnode, dispatch) {
+  if (vnode.kind === "text") {
+    vnode.dom = document.createTextNode(vnode.value);
+    return vnode;
+  }
+  const dom = document.createElement(vnode.tag);
+  vnode.dom = dom;
+  if (vnode.key) dom.setAttribute("data-gothic-key", vnode.key);
+  applyAttributes(dom, vnode);
+  syncListeners(dom, vnode, dispatch);
+  for (const child of vnode.children) dom.appendChild(createNode(child, dispatch).dom);
+  return vnode;
 }
 
-export function mount({ root, initial, init, update, view }) {
-  let modelValue = initial !== undefined ? initial : init();
+function hydrateNode(existing, vnode, dispatch) {
+  if (vnode.kind === "text") {
+    if (!existing || existing.nodeType !== 3) throw new Error("gothic hydration: expected text");
+    vnode.dom = existing;
+    if (existing.nodeValue !== vnode.value) existing.nodeValue = vnode.value;
+    return vnode;
+  }
+  if (!existing || existing.nodeType !== 1 || existing.tagName.toLowerCase() !== vnode.tag) {
+    throw new Error(`gothic hydration: expected <${vnode.tag}>`);
+  }
+  vnode.dom = existing;
+  if (vnode.key) existing.setAttribute("data-gothic-key", vnode.key);
+  applyAttributes(existing, vnode);
+  syncListeners(existing, vnode, dispatch);
+  const domChildren = Array.from(existing.childNodes);
+  if (domChildren.length !== vnode.children.length) {
+    throw new Error(`gothic hydration: <${vnode.tag}> has ${domChildren.length} children, expected ${vnode.children.length}`);
+  }
+  for (let i = 0; i < vnode.children.length; i++) {
+    hydrateNode(domChildren[i], vnode.children[i], dispatch);
+  }
+  return vnode;
+}
+
+function canPatch(oldVNode, newVNode) {
+  if (oldVNode.kind !== newVNode.kind) return false;
+  if (oldVNode.kind === "text") return true;
+  return oldVNode.tag === newVNode.tag && oldVNode.key === newVNode.key;
+}
+
+function patchNode(parent, oldVNode, newVNode, dispatch) {
+  if (!canPatch(oldVNode, newVNode)) {
+    const fresh = createNode(newVNode, dispatch);
+    parent.insertBefore(fresh.dom, oldVNode.dom);
+    oldVNode.dom.remove();
+    return fresh;
+  }
+  if (newVNode.kind === "text") {
+    newVNode.dom = oldVNode.dom;
+    if (oldVNode.value !== newVNode.value) newVNode.dom.nodeValue = newVNode.value;
+    return newVNode;
+  }
+  const dom = oldVNode.dom;
+  newVNode.dom = dom;
+  if (newVNode.key) dom.setAttribute("data-gothic-key", newVNode.key);
+  applyAttributes(dom, newVNode);
+  syncListeners(dom, newVNode, dispatch);
+  patchChildren(dom, oldVNode.children, newVNode.children, dispatch);
+  return newVNode;
+}
+
+function patchChildren(parent, oldChildren, newChildren, dispatch) {
+  const oldByKey = new Map();
+  oldChildren.forEach((child, index) => oldByKey.set(childKey(child, index), child));
+  const used = new Set();
+  const nextChildren = [];
+  for (let i = 0; i < newChildren.length; i++) {
+    const next = newChildren[i];
+    const key = childKey(next, i);
+    const old = oldByKey.get(key);
+    if (old && canPatch(old, next)) {
+      used.add(old);
+      nextChildren.push(patchNode(parent, old, next, dispatch));
+    } else {
+      nextChildren.push(createNode(next, dispatch));
+    }
+  }
+  for (const old of oldChildren) {
+    if (!used.has(old)) old.dom.remove();
+  }
+  let cursor = parent.firstChild;
+  for (const child of nextChildren) {
+    if (child.dom !== cursor) parent.insertBefore(child.dom, cursor);
+    cursor = child.dom.nextSibling;
+  }
+}
+
+export async function start(moduleUrl, initialText, root) {
+  const module = await import(moduleUrl);
+  const app = module.app();
+  let model = app.init(initialText == null ? "{}" : String(initialText));
   let current = null;
   let disposed = false;
   const queue = [];
   let draining = false;
-  const controllers = new Set();
   const timers = new Set();
+  const controller = new AbortController();
 
-  function runCommand(cmd) {
-    if (!cmd || disposed) return;
-    if (cmd.kind === "none") return;
-    if (cmd.kind === "batch") {
-      for (const child of cmd.cmds || []) runCommand(child);
+  function render() {
+    if (disposed) return;
+    const next = toVNode(app.draw(model));
+    if (!current) {
+      current = next;
+      root.replaceChildren();
+      root.appendChild(createNode(current, dispatch).dom);
+      root.setAttribute("data-gothic-hydrated", "false");
+    } else {
+      current = patchNode(root, current, next, dispatch);
+    }
+  }
+
+  async function runEffect(effect) {
+    if (!effect || disposed) return;
+    if (effect.$ === "Send") {
+      queue.push(effect.msg);
       return;
     }
-    if (cmd.kind === "after") {
+    if (effect.$ === "After") {
       const timer = setTimeout(() => {
         timers.delete(timer);
-        if (!disposed) env.send(cmd.msg);
-      }, Math.max(0, Number(cmd.ms) || 0));
+        dispatch(effect.msg);
+      }, Math.max(0, Number(effect.delay) || 0));
       timers.add(timer);
       return;
     }
-    if (cmd.kind === "call") {
-      const controller = new AbortController();
-      controllers.add(controller);
-      fetch(`/rpc/${encodeURIComponent(cmd.name)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(cmd.args ?? {}),
-        signal: controller.signal,
-      })
-        .then(async (response) => {
-          let payload = null;
-          try {
-            payload = await response.json();
-          } catch (_) {}
-          if (disposed) return;
-          if (!response.ok || (payload && payload.error)) {
-            const detail = (payload && payload.error) || {};
-            const message = detail.message || `request failed with ${response.status}`;
-            const msg = cmd.onFailure({ status: response.status, message });
-            if (msg !== undefined) env.send(msg);
-            return;
-          }
-          const msg = cmd.onSuccess(payload ? payload.result : null);
-          if (msg !== undefined) env.send(msg);
-        })
-        .catch((error) => {
-          if (disposed || (error && error.name === "AbortError")) return;
-          const msg = cmd.onFailure({ status: 0, message: String(error && error.message ? error.message : error) });
-          if (msg !== undefined) env.send(msg);
-        })
-        .finally(() => controllers.delete(controller));
-      return;
-    }
-  }
-
-  function apply(msg) {
-    const next = update(modelValue, msg);
-    if (
-      next &&
-      typeof next === "object" &&
-      Object.prototype.hasOwnProperty.call(next, "model") &&
-      Object.prototype.hasOwnProperty.call(next, "cmd")
-    ) {
-      modelValue = next.model;
-      runCommand(next.cmd);
-    } else {
-      modelValue = next;
-    }
-    if (current) current.update(modelValue);
-  }
-
-  const env = {
-    send(msg) {
-      if (disposed) return;
-      queue.push(msg);
-      if (draining) return;
-      draining = true;
+    if (effect.$ === "Call") {
       try {
-        while (queue.length) apply(queue.shift());
-      } catch (error) {
-        console.error("gothic update failed", error);
-        throw error;
-      } finally {
-        draining = false;
-      }
-    },
-  };
-
-  function buildFresh() {
-    return view(env, modelValue);
-  }
-
-  function boot() {
-    const shouldHydrate = root.firstChild !== null;
-    current = buildFresh();
-    if (shouldHydrate) {
-      root.__gothicCursor = root.firstChild;
-      hydrating = true;
-      try {
-        current.mount(root, null);
-        if (root.__gothicCursor) throw hydrationError("unexpected nodes after the root view");
-        return true;
-      } catch (error) {
-        if (typeof console !== "undefined") console.warn(String(error && error.message ? error.message : error));
+        const response = await fetch(`/rpc/${encodeURIComponent(effect.name)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: effect.args == null ? "{}" : String(effect.args),
+          signal: controller.signal,
+        });
+        let payload = null;
         try {
-          if (current) current.dispose();
+          payload = await response.json();
         } catch (_) {}
-        root.replaceChildren();
-        current = buildFresh();
-        return false;
-      } finally {
-        hydrating = false;
-        root.__gothicCursor = null;
+        if (disposed) return;
+        if (!response.ok || (payload && payload.error)) {
+          const error = (payload && payload.error) || { message: `request failed with ${response.status}` };
+          const message = effect.fail(JSON.stringify({ status: response.status, ...error }));
+          if (message !== undefined) dispatch(message);
+          return;
+        }
+        const message = effect.ok(JSON.stringify(payload ? payload.result : null));
+        if (message !== undefined) dispatch(message);
+      } catch (error) {
+        if (disposed || (error && error.name === "AbortError")) return;
+        const message = effect.fail(JSON.stringify({ status: 0, message: String(error && error.message ? error.message : error) }));
+        if (message !== undefined) dispatch(message);
       }
     }
-    root.replaceChildren();
-    current.mount(root, null);
-    return false;
   }
 
-  const didHydrate = boot();
-  root.setAttribute("data-gothic-hydrated", didHydrate ? "true" : "false");
-  root.setAttribute("data-gothic-mode", "client");
+  function dispatch(msg) {
+    if (disposed || msg === undefined) return;
+    queue.push(msg);
+    if (draining) return;
+    draining = true;
+    try {
+      while (queue.length && !disposed) {
+        const next = queue.shift();
+        const cmds = { effects: [] };
+        app.update(model, next, cmds);
+        for (const effect of cmds.effects || []) {
+          if (!effect) continue;
+          if (effect.$ === "Send") queue.push(effect.msg);
+          else runEffect(effect);
+        }
+      }
+    } catch (error) {
+      console.error("gothic update failed", error);
+    } finally {
+      draining = false;
+    }
+    render();
+  }
+
+  const initialVNode = toVNode(app.draw(model));
+  current = null;
+  if (root.firstChild) {
+    try {
+      let cursor = root.firstChild;
+      const adopted = hydrateNode(cursor, initialVNode, dispatch);
+      let stray = adopted.dom.nextSibling;
+      if (stray) throw new Error("gothic hydration: extra root nodes");
+      current = adopted;
+      root.setAttribute("data-gothic-hydrated", "true");
+    } catch (error) {
+      console.warn(String(error && error.message ? error.message : error));
+      root.replaceChildren();
+      current = createNode(initialVNode, dispatch);
+      root.appendChild(current.dom);
+      root.setAttribute("data-gothic-hydrated", "false");
+    }
+  } else {
+    current = createNode(initialVNode, dispatch);
+    root.appendChild(current.dom);
+    root.setAttribute("data-gothic-hydrated", "false");
+  }
 
   return {
-    send: env.send,
+    dispatch,
     get model() {
-      return modelValue;
+      return model;
     },
     get hydrated() {
-      return didHydrate;
+      return root.getAttribute("data-gothic-hydrated") === "true";
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const controller of controllers) controller.abort();
-      controllers.clear();
+      controller.abort();
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
-      if (current) current.dispose();
       root.replaceChildren();
     },
   };

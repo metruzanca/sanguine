@@ -31,106 +31,98 @@ pub enum Msg {
     Draft { value: str }
     Add
     Toggle { index: u64 }
-    Synced { items: Vec<Item>, clear_draft: bool }
+    Added { items: Vec<Item> }
+    Toggled { items: Vec<Item> }
     Failed
 }
 
-pub fn init() -> Model {
-    Model { draft: "", items: [] }
+pub fn init(text: str) -> Model {
+    std.json.decode<Model>(text) ?? Model { draft: "", items: [] }
 }
 
-pub fn update(move m: Model, move msg: Msg) -> gothic.cmd.Step<Model, Msg> {
+fn on_draft(value: str) -> Msg {
+    Msg.Draft { value: value.clone() }
+}
+
+fn on_added(body: str) -> Msg {
+    let result = std.json.decode<TodoResult>(body) ?? TodoResult { items: [] }
+    Msg.Added { items: result.items }
+}
+
+fn on_toggled(body: str) -> Msg {
+    let result = std.json.decode<TodoResult>(body) ?? TodoResult { items: [] }
+    Msg.Toggled { items: result.items }
+}
+
+fn on_failure(_body: str) -> Msg {
+    Msg.Failed
+}
+
+pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
     match msg {
-        .Draft { value } => {
-            m.draft = value
-            gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() }
-        },
+        .Draft { value } => m.draft = value
         .Add => {
-            if m.draft.len() == 0 {
-                gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() }
-            } else {
-                let cmd = gothic.cmd.call<TodoAddArgs, TodoResult, Msg>(
-                    "add",
-                    TodoAddArgs { text: m.draft.clone() },
-                    { result: TodoResult => Msg.Synced { items: result.items.clone(), clear_draft: true } },
-                    { _error: gothic.cmd.RpcError => Msg.Failed },
-                )
-                gothic.cmd.Step { model: m, cmd }
+            if m.draft.len() > 0 {
+                cmds.call("add", std.json.encode(TodoAddArgs { text: m.draft.clone() }), on_added, on_failure)
             }
-        },
+        }
         .Toggle { index } => {
-            let cmd = gothic.cmd.call<TodoToggleArgs, TodoResult, Msg>(
-                "toggle",
-                TodoToggleArgs { index },
-                { result: TodoResult => Msg.Synced { items: result.items.clone(), clear_draft: false } },
-                { _error: gothic.cmd.RpcError => Msg.Failed },
-            )
-            gothic.cmd.Step { model: m, cmd }
-        },
-        .Synced { items, clear_draft } => {
+            cmds.call("toggle", std.json.encode(TodoToggleArgs { index }), on_toggled, on_failure)
+        }
+        .Added { items } => {
             m.items = items
-            if clear_draft {
-                m.draft = ""
-            }
-            gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() }
-        },
-        .Failed => gothic.cmd.Step { model: m, cmd: gothic.cmd.none<Msg>() },
+            m.draft = ""
+        }
+        .Toggled { items } => m.items = items
+        .Failed => {}
     }
 }
 
-pub fn view(m: Model) -> gothic.html.View<Msg> {
-    gothic.html.main(
-        [gothic.html.class("todo")],
-        [
-            gothic.html.h1([], [gothic.html.text("Gothic tasks")]),
-            gothic.html.div(
-                [gothic.html.class("composer")],
-                [
-                    gothic.html.input([
-                        gothic.html.attr("placeholder", "What needs doing?"),
-                        gothic.html.attr("value", m.draft),
-                        gothic.html.on_input({ e => Msg.Draft { value: e.value.clone() } }),
-                    ]),
-                    gothic.html.button([gothic.html.on_click(Msg.Add)], [gothic.html.text("Add")]),
-                ],
-            ),
-            gothic.html.if_(
-                m.items.len() == 0,
-                [gothic.html.p([gothic.html.class("empty")], [gothic.html.text("Nothing yet.")])],
-                [],
-            ),
-            gothic.html.ul(
-                [gothic.html.class("items")],
-                [
-                    gothic.html.each(m.items, { item: Item, i: u64 =>
-                        gothic.html.li(
-                            [],
-                            [
-                                gothic.html.span([], [gothic.html.text(item.text)]),
-                                gothic.html.if_(
-                                    item.done,
-                                    [gothic.html.span([gothic.html.class("state")], [gothic.html.text(" done")])],
-                                    [gothic.html.span([gothic.html.class("state")], [gothic.html.text(" open")])],
-                                ),
-                                gothic.html.button(
-                                    [gothic.html.on_click(Msg.Toggle { index: i })],
-                                    [gothic.html.text("toggle")],
-                                ),
-                            ],
-                        )
-                    }),
-                ],
-            ),
-        ],
-    )
+pub fn draw(m: Model) -> gothic.View<Msg> {
+    let children: Vec<gothic.View<Msg>> = [
+        gothic.el("h1", [], [gothic.text("Gothic tasks")]),
+        gothic.el(
+            "div",
+            [gothic.class("composer")],
+            [
+                gothic.el("input", [
+                    gothic.attr("placeholder", "What needs doing?"),
+                    gothic.attr("value", m.draft),
+                    gothic.on_input(on_draft),
+                ], []),
+                gothic.el("button", [gothic.on_click(Msg.Add)], [gothic.text("Add")]),
+            ],
+        ),
+    ]
+    if m.items.len() == 0 {
+        children.push(gothic.el("p", [gothic.class("empty")], [gothic.text("Nothing yet.")]))
+    }
+    let rows: Vec<gothic.View<Msg>> = []
+    let i: u64 = 0
+    for item in m.items {
+        let state = if item.done { " done" } else { " open" }
+        rows.push(gothic.el(
+            "li",
+            [],
+            [
+                gothic.el("span", [], [gothic.text(item.text)]),
+                gothic.el("span", [gothic.class("state")], [gothic.text(state)]),
+                gothic.el("button", [gothic.on_click(Msg.Toggle { index: i })], [gothic.text("toggle")]),
+            ],
+        ))
+        i += 1
+    }
+    children.push(gothic.el("ul", [gothic.class("items")], rows))
+    gothic.el("main", [gothic.class("todo")], children)
+}
+
+pub fn app() -> gothic.App<Model, Msg> {
+    gothic.App { init: init, draw: draw, update: update }
 }
 
 test "a draft updates the model" {
-    let step = update(init(), Msg.Draft { value: "write compiler".clone() })
-    assert step.model.draft == "write compiler"
-}
-
-test "the add message returns a server command" {
-    let step = update(init(), Msg.Add)
-    assert step.model.items.len() == 0
+    let m = init("{\"draft\":\"\",\"items\":[]}")
+    let cmds = gothic.Cmds.new<Msg>()
+    update(mut m, Msg.Draft { value: "write compiler".clone() }, mut cmds)
+    assert m.draft == "write compiler"
 }

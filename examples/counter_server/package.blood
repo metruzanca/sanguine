@@ -1,0 +1,10 @@
+Package {
+    name: "counter_server"
+    version: "0.1.0"
+    entry: "counter_server.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "gothic", source: .Path { path: "../.." }, allow_ffi: true }
+        Dep { name: "counter", source: .Path { path: "../counter" }, allow_ffi: true }
+    ]
+}
