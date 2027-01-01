@@ -6,6 +6,12 @@ run = "bash scripts/toolchain.sh"
 description = "Type-check the Blood workspace"
 run = "blood check"
 
+[tasks."check:js"]
+description = "Type-check the workspace with the pinned JavaScript compiler"
+run = """
+BLOOD_STD_STORE="$PWD/.tools/blood/std-store" .tools/blood/bin/blood check
+"""
+
 [tasks.test]
 description = "Run the Blood test suite"
 run = "blood test"
@@ -21,7 +27,9 @@ run = "node tests/browser.mjs"
 [tasks.ci]
 description = "Run every check in order"
 run = """
+mise run toolchain
 mise run check
+mise run check:js
 mise run test
 mise run build
 mise run test:browser

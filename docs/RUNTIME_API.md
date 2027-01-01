@@ -2,7 +2,8 @@
 
 Gothic no longer parses or type-checks Blood. Page code is ordinary Blood,
 compiled to JavaScript by the pinned `jfrolich/blood` compiler and to native
-code by the Blood 0.0.25 toolchain for the server.
+code by the Blood 0.0.25 toolchain for the server. See
+[`TOOLCHAIN.md`](TOOLCHAIN.md) for the compiler build and conventions.
 
 ## App
 

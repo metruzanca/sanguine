@@ -22,8 +22,8 @@ page.blood (ordinary Blood)
 
 Requirements: Blood 0.0.25 on `PATH`, Clang, Node and Chrome or Chromium. The
 JavaScript compiler is a pinned build of
-[`jfrolich/blood`](https://github.com/jfrolich/blood) at commit `35bed0d`; build
-it into this project's `.tools` directory once:
+[`jfrolich/blood`](https://github.com/jfrolich/blood/tree/35bed0d302a8975ebe2e26604895426f49f958d7)
+at commit `35bed0d`; build it into this project's `.tools` directory once:
 
 ```sh
 mise run toolchain
@@ -32,8 +32,11 @@ mise run serve:site      # http://localhost:8083
 mise run serve:counter   # http://localhost:8080
 mise run serve:todo      # http://localhost:8081
 mise run serve:greet     # http://localhost:8082
-mise run ci              # check, Blood tests, build, headless browser tests
+mise run ci              # toolchain, checks, Blood tests, build, browser tests
 ```
+
+See [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md) for the compiler split, vendored
+build, JS backend conventions, page/server layout, and design decisions.
 
 All example servers bind to `0.0.0.0`.
 
@@ -113,7 +116,8 @@ The browser tests verify that:
 - `examples/todo_server`: native server binary for todo
 - `examples/greet`: typed RPC round trip
 - `examples/site`: two routes, separate client module graphs, shared stores
-- `scripts/toolchain.sh`: builds the pinned JS compiler into `.tools/blood`
+- `scripts/toolchain.sh`: builds and stamps the pinned JS compiler in `.tools/blood`
+- `docs/TOOLCHAIN.md`: compilers, vendored build, conventions and decisions
 - `tests/browser.mjs`: headless Chrome checks
 
 ## Limits
