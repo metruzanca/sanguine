@@ -1,4 +1,4 @@
-namespace gothic.server
+namespace sanguine.server
 
 pub struct ServerOptions {
     pub port: u16
@@ -61,8 +61,8 @@ fn json_for_script(value: str) -> str {
 
 fn document(title: str, module_path: str, state_json: str, body: str) -> str {
     let state = json_for_script(state_json)
-    let script = "<script type=\"module\">import { start } from \"/assets/gothic-runtime.js\"; start(\"${module_path}\", document.getElementById(\"gothic-state\").textContent, document.getElementById(\"app\"));</script>"
-    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>${title}</title><style>body{font-family:ui-sans-serif,system-ui,sans-serif;max-width:42rem;margin:3rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;cursor:pointer}input{font:inherit;padding:.35rem .5rem}nav{display:flex;gap:1rem;margin-bottom:2rem}nav a{color:#555}main.counter p{font-size:2rem}.composer{display:flex;gap:.5rem}.todo .items{padding:0}.todo li{display:flex;gap:.75rem;align-items:center;list-style:none;padding:.4rem 0}.todo .state{color:#666;font-size:.85rem}.reply{font-size:1.25rem}</style></head><body><div id=\"app\">${body}</div><script id=\"gothic-state\" type=\"application/json\">${state}</script>${script}</body></html>"
+    let script = "<script type=\"module\">import { start } from \"/assets/sanguine-runtime.js\"; start(\"${module_path}\", document.getElementById(\"sanguine-state\").textContent, document.getElementById(\"app\"));</script>"
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>${title}</title><style>body{font-family:ui-sans-serif,system-ui,sans-serif;max-width:42rem;margin:3rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;cursor:pointer}input{font:inherit;padding:.35rem .5rem}nav{display:flex;gap:1rem;margin-bottom:2rem}nav a{color:#555}main.counter p{font-size:2rem}.composer{display:flex;gap:.5rem}.todo .items{padding:0}.todo li{display:flex;gap:.75rem;align-items:center;list-style:none;padding:.4rem 0}.todo .state{color:#666;font-size:.85rem}.reply{font-size:1.25rem}</style></head><body><div id=\"app\">${body}</div><script id=\"sanguine-state\" type=\"application/json\">${state}</script>${script}</body></html>"
 }
 
 fn handle(
@@ -136,7 +136,7 @@ pub fn serve(
     rpc: (str, str) -> str,
 ) needs { std.os.Libc, std.sys.Stdio, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
     let listener = std.os.tcp_listen(0u32, options.port, 128)?
-    std.sys.Stdio.eprintln("gothic: listening on http://0.0.0.0:${options.port}")
+    std.sys.Stdio.eprintln("sanguine: listening on http://0.0.0.0:${options.port}")
     while true {
         match try std.os.accept(listener) {
             .Ok(fd) => {

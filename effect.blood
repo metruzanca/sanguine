@@ -1,4 +1,4 @@
-namespace gothic
+namespace sanguine
 
 /// One effect requested by update. The shape follows ui.Effect: update only
 /// produces values, and the runtime performs them after the update returns.

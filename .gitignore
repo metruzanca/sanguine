@@ -6,9 +6,9 @@
 *.exp
 *.o
 *.obj
-/gothic_blood
+/sanguine_blood
 /examples/*/dist/
 /examples/*/server
-/gothic
+/sanguine
 /bin/
 /.tools/

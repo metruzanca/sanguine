@@ -20,13 +20,13 @@ pub layer CounterStore.Live: CounterStore {
     }
 }
 
-pub fn route(module_path: str) -> gothic.server.Route needs { CounterStore } {
+pub fn route(module_path: str) -> sanguine.server.Route needs { CounterStore } {
     let model = CounterStore.snapshot()
-    gothic.server.Route {
-        title: "Gothic counter".clone(),
+    sanguine.server.Route {
+        title: "Sanguine counter".clone(),
         module_path: module_path.clone(),
         initial_json: std.json.encode(model),
-        body_html: gothic.render(draw(model)),
+        body_html: sanguine.render(draw(model)),
     }
 }
 

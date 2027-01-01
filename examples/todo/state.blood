@@ -30,14 +30,14 @@ pub layer TodoStore.Live: TodoStore {
     }
 }
 
-pub fn route(module_path: str) -> gothic.server.Route needs { TodoStore } {
+pub fn route(module_path: str) -> sanguine.server.Route needs { TodoStore } {
     let state = TodoStore.snapshot()
     let model = Model { draft: "", items: state.items }
-    gothic.server.Route {
-        title: "Gothic tasks".clone(),
+    sanguine.server.Route {
+        title: "Sanguine tasks".clone(),
         module_path: module_path.clone(),
         initial_json: std.json.encode(model),
-        body_html: gothic.render(draw(model)),
+        body_html: sanguine.render(draw(model)),
     }
 }
 

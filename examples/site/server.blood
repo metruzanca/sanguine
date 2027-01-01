@@ -12,14 +12,14 @@ fn handle_rpc(name: str, body: str) -> str needs { counter.CounterStore, todo.To
 
 pub fn main() fails { std.os.Errno, std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, counter.CounterStore.Live, todo.TodoStore.Live } {
-        let options = gothic.server.ServerOptions {
+        let options = sanguine.server.ServerOptions {
             port: 8083
-            title: "Gothic site".clone()
+            title: "Sanguine site".clone()
             app_path: "/assets/counter/counter.js".clone()
             runtime_path: "/assets/runtime.js".clone()
             asset_dir: "examples/site/dist".clone()
         }
-        gothic.server.serve(
+        sanguine.server.serve(
             options,
             { path =>
                 if path == "/" {

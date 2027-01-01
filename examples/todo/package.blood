@@ -3,6 +3,6 @@ Package {
     version: "0.1.0"
     ffi: Ffi {}
     deps: [
-        Dep { name: "gothic", source: .Path { path: "../.." }, allow_ffi: true }
+        Dep { name: "sanguine", source: .Path { path: "../.." }, allow_ffi: true }
     ]
 }

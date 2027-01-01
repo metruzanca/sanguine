@@ -1,4 +1,4 @@
-namespace gothic
+namespace sanguine
 
 /// The functions the browser runtime needs from a compiled page module.
 /// `main()` in a page returns this value.

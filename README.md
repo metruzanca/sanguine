@@ -1,6 +1,6 @@
-# Gothic, written in Blood
+# Sanguine, written in Blood
 
-Gothic is an experiment in building a web UI layer in Blood while delegating
+Sanguine is an experiment in building a web UI layer in Blood while delegating
 language compilation to Blood itself. Page code is normal Blood: state, update,
 draw, effects, JSON decoders and server state. A small JavaScript runtime owns
 DOM hydration, reconciliation, timers and server procedure calls.
@@ -13,7 +13,7 @@ page.blood (ordinary Blood)
    |
    |-- jfrolich/blood --emit js -----> ES modules + source maps + .d.ts
    |                                      |
-   |                                      `--> gothic runtime (hydration, effects, RPC)
+   |                                      `--> sanguine runtime (hydration, effects, RPC)
    |
    `-- Blood 0.0.25 native ------------> server binary (SSR, state, procedures)
 ```
@@ -46,10 +46,10 @@ tests use the installed Blood 0.0.25 toolchain. Both check the same page code.
 
 ## The runtime API
 
-Gothic follows the `ui` package's model-view-update shape:
+Sanguine follows the `ui` package's model-view-update shape:
 
 ```blood
-pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
+pub fn update(mut m: Model, move msg: Msg, mut cmds: sanguine.Cmds<Msg>) {
     match msg {
         .Inc => {
             m.count += 1
@@ -60,20 +60,20 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
     }
 }
 
-pub fn draw(m: Model) -> gothic.View<Msg> {
-    gothic.el(
+pub fn draw(m: Model) -> sanguine.View<Msg> {
+    sanguine.el(
         "main",
-        [gothic.class("counter")],
+        [sanguine.class("counter")],
         [
-            gothic.el("h1", [], [gothic.text("Counter")]),
-            gothic.el("p", [], [gothic.text(std.text.show(m.count))]),
-            gothic.el("button", [gothic.on_click(Msg.Inc)], [gothic.text("+")]),
+            sanguine.el("h1", [], [sanguine.text("Counter")]),
+            sanguine.el("p", [], [sanguine.text(std.text.show(m.count))]),
+            sanguine.el("button", [sanguine.on_click(Msg.Inc)], [sanguine.text("+")]),
         ],
     )
 }
 
-pub fn app() -> gothic.App<Model, Msg> {
-    gothic.App { init: init, draw: draw, update: update }
+pub fn app() -> sanguine.App<Model, Msg> {
+    sanguine.App { init: init, draw: draw, update: update }
 }
 ```
 
@@ -82,14 +82,14 @@ pub fn app() -> gothic.App<Model, Msg> {
 - `View<Msg>` is ordinary data: text and elements with static attributes,
   click messages and typed input mappings. The runtime hydrates server DOM and
   reconciles later draws.
-- No compiler recognizes Gothic APIs. They are normal Blood declarations that
+- No compiler recognizes Sanguine APIs. They are normal Blood declarations that
   the JavaScript backend emits like any other library.
 - See [`docs/RUNTIME_API.md`](docs/RUNTIME_API.md) for the complete API.
 
 ## Server rendering and state
 
 The server runs the same `draw` function natively. It renders HTML with
-`gothic.render`, embeds current state as JSON, and the browser runtime hydrates
+`sanguine.render`, embeds current state as JSON, and the browser runtime hydrates
 that DOM. `CounterStore` and `TodoStore` are Blood services backed by
 `Shared<Mutex<...>>`; RPC handlers mutate them, and every subsequent page request
 renders the updated state.
@@ -105,9 +105,9 @@ The browser tests verify that:
 
 ## Repository map
 
-- `effect.blood`: `gothic.Effect`, `Cmds` and `RpcError`
+- `effect.blood`: `sanguine.Effect`, `Cmds` and `RpcError`
 - `html.blood`: `View`, `Attr`, builders and the native HTML renderer
-- `app.blood`: `gothic.App`
+- `app.blood`: `sanguine.App`
 - `runtime.js`: browser hydration, reconciliation, effects and RPC
 - `server.blood`: small native HTTP/1.1 server for pages, nested assets and RPC
 - `examples/counter`: server-state counter page and store
@@ -127,7 +127,7 @@ The browser tests verify that:
 - Native server builds use Blood 0.0.25 because the fork's native backend cannot
   yet compile the generic view API.
 - The runtime uses a small keyed virtual DOM rather than generated DOM bindings.
-- Lists can be keyed with `gothic.keyed`; the example todo rows rely on stable
+- Lists can be keyed with `sanguine.keyed`; the example todo rows rely on stable
   order and use positional reconciliation.
 - The native server reads one request buffer, serves requests sequentially and
   has no TLS. It is for demos and tests, not production serving.

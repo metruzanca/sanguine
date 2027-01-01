@@ -35,7 +35,7 @@ fn on_failure(_body: str) -> Msg {
     Msg.Failed
 }
 
-pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
+pub fn update(mut m: Model, move msg: Msg, mut cmds: sanguine.Cmds<Msg>) {
     match msg {
         .Inc => {
             m.count += 1
@@ -50,27 +50,27 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
     }
 }
 
-pub fn draw(m: Model) -> gothic.View<Msg> {
-    gothic.el(
+pub fn draw(m: Model) -> sanguine.View<Msg> {
+    sanguine.el(
         "main",
-        [gothic.class("counter")],
+        [sanguine.class("counter")],
         [
-            gothic.el("h1", [], [gothic.text("Counter")]),
-            gothic.el("p", [], [gothic.text(std.text.show(m.count))]),
-            gothic.el("button", [gothic.attr("aria-label", "decrement"), gothic.on_click(Msg.Dec)], [gothic.text("-")]),
-            gothic.text(" "),
-            gothic.el("button", [gothic.attr("aria-label", "increment"), gothic.on_click(Msg.Inc)], [gothic.text("+")]),
+            sanguine.el("h1", [], [sanguine.text("Counter")]),
+            sanguine.el("p", [], [sanguine.text(std.text.show(m.count))]),
+            sanguine.el("button", [sanguine.attr("aria-label", "decrement"), sanguine.on_click(Msg.Dec)], [sanguine.text("-")]),
+            sanguine.text(" "),
+            sanguine.el("button", [sanguine.attr("aria-label", "increment"), sanguine.on_click(Msg.Inc)], [sanguine.text("+")]),
         ],
     )
 }
 
-pub fn app() -> gothic.App<Model, Msg> {
-    gothic.App { init: init, draw: draw, update: update }
+pub fn app() -> sanguine.App<Model, Msg> {
+    sanguine.App { init: init, draw: draw, update: update }
 }
 
 test "updates the count optimistically" {
     let m = init("{\"count\":0}")
-    let cmds = gothic.Cmds.new<Msg>()
+    let cmds = sanguine.Cmds.new<Msg>()
     update(mut m, Msg.Inc, mut cmds)
     assert m.count == 1
     assert cmds.effects.len() == 1

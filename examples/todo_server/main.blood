@@ -2,14 +2,14 @@ namespace todo_server
 
 pub fn main() fails { std.os.Errno, std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, todo.TodoStore.Live } {
-        let options = gothic.server.ServerOptions {
+        let options = sanguine.server.ServerOptions {
             port: 8081
-            title: "Gothic tasks"
+            title: "Sanguine tasks"
             app_path: "/assets/todo/todo.js"
-            runtime_path: "/assets/gothic-runtime.js"
+            runtime_path: "/assets/sanguine-runtime.js"
             asset_dir: "examples/todo/dist"
         }
-        gothic.server.serve(
+        sanguine.server.serve(
             options,
             { path => if path == "/" { .Some(todo.route("/assets/todo/todo.js")) } else { .None } },
             { name, body => todo.handle_rpc(name, body) },

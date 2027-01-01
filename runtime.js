@@ -1,5 +1,5 @@
-// Gothic browser runtime. It hydrates a view tree produced by compiled Blood,
-// reconciles later draws, and executes gothic.Effect values. No compiler
+// Sanguine browser runtime. It hydrates a view tree produced by compiled Blood,
+// reconciles later draws, and executes sanguine.Effect values. No compiler
 // output is tied to this file: apps only expose init/draw/update.
 
 function textVNode(raw) {
@@ -27,7 +27,7 @@ function childKey(vnode, index) {
 }
 
 function applyAttributes(dom, vnode) {
-  const previous = dom.__gothicAttrs || new Map();
+  const previous = dom.__sanguineAttrs || new Map();
   const next = new Map();
   for (const attr of vnode.attrs || []) {
     if (attr.$ === "Static") next.set(attr.name, attr.value == null ? "" : String(attr.value));
@@ -43,11 +43,11 @@ function applyAttributes(dom, vnode) {
       dom.setAttribute(name, value);
     }
   }
-  dom.__gothicAttrs = next;
+  dom.__sanguineAttrs = next;
 }
 
 function syncListeners(dom, vnode, dispatch) {
-  const handlers = (dom.__gothicHandlers ||= {});
+  const handlers = (dom.__sanguineHandlers ||= {});
   handlers.click = null;
   handlers.input = null;
   handlers.submit = null;
@@ -63,11 +63,11 @@ function syncListeners(dom, vnode, dispatch) {
       };
     }
   }
-  const attached = (dom.__gothicListeners ||= {});
+  const attached = (dom.__sanguineListeners ||= {});
   for (const eventName of ["click", "input"]) {
     if (!attached[eventName] && handlers[eventName]) {
       dom.addEventListener(eventName, (event) => {
-        const handler = dom.__gothicHandlers && dom.__gothicHandlers[eventName];
+        const handler = dom.__sanguineHandlers && dom.__sanguineHandlers[eventName];
         if (handler) handler(event);
       });
       attached[eventName] = true;
@@ -82,7 +82,7 @@ function createNode(vnode, dispatch) {
   }
   const dom = document.createElement(vnode.tag);
   vnode.dom = dom;
-  if (vnode.key) dom.setAttribute("data-gothic-key", vnode.key);
+  if (vnode.key) dom.setAttribute("data-sanguine-key", vnode.key);
   applyAttributes(dom, vnode);
   syncListeners(dom, vnode, dispatch);
   for (const child of vnode.children) dom.appendChild(createNode(child, dispatch).dom);
@@ -91,21 +91,21 @@ function createNode(vnode, dispatch) {
 
 function hydrateNode(existing, vnode, dispatch) {
   if (vnode.kind === "text") {
-    if (!existing || existing.nodeType !== 3) throw new Error("gothic hydration: expected text");
+    if (!existing || existing.nodeType !== 3) throw new Error("sanguine hydration: expected text");
     vnode.dom = existing;
     if (existing.nodeValue !== vnode.value) existing.nodeValue = vnode.value;
     return vnode;
   }
   if (!existing || existing.nodeType !== 1 || existing.tagName.toLowerCase() !== vnode.tag) {
-    throw new Error(`gothic hydration: expected <${vnode.tag}>`);
+    throw new Error(`sanguine hydration: expected <${vnode.tag}>`);
   }
   vnode.dom = existing;
-  if (vnode.key) existing.setAttribute("data-gothic-key", vnode.key);
+  if (vnode.key) existing.setAttribute("data-sanguine-key", vnode.key);
   applyAttributes(existing, vnode);
   syncListeners(existing, vnode, dispatch);
   const domChildren = Array.from(existing.childNodes);
   if (domChildren.length !== vnode.children.length) {
-    throw new Error(`gothic hydration: <${vnode.tag}> has ${domChildren.length} children, expected ${vnode.children.length}`);
+    throw new Error(`sanguine hydration: <${vnode.tag}> has ${domChildren.length} children, expected ${vnode.children.length}`);
   }
   for (let i = 0; i < vnode.children.length; i++) {
     hydrateNode(domChildren[i], vnode.children[i], dispatch);
@@ -133,7 +133,7 @@ function patchNode(parent, oldVNode, newVNode, dispatch) {
   }
   const dom = oldVNode.dom;
   newVNode.dom = dom;
-  if (newVNode.key) dom.setAttribute("data-gothic-key", newVNode.key);
+  if (newVNode.key) dom.setAttribute("data-sanguine-key", newVNode.key);
   applyAttributes(dom, newVNode);
   syncListeners(dom, newVNode, dispatch);
   patchChildren(dom, oldVNode.children, newVNode.children, dispatch);
@@ -184,7 +184,7 @@ export async function start(moduleUrl, initialText, root) {
       current = next;
       root.replaceChildren();
       root.appendChild(createNode(current, dispatch).dom);
-      root.setAttribute("data-gothic-hydrated", "false");
+      root.setAttribute("data-sanguine-hydrated", "false");
     } else {
       current = patchNode(root, current, next, dispatch);
     }
@@ -250,7 +250,7 @@ export async function start(moduleUrl, initialText, root) {
         }
       }
     } catch (error) {
-      console.error("gothic update failed", error);
+      console.error("sanguine update failed", error);
     } finally {
       draining = false;
     }
@@ -264,20 +264,20 @@ export async function start(moduleUrl, initialText, root) {
       let cursor = root.firstChild;
       const adopted = hydrateNode(cursor, initialVNode, dispatch);
       let stray = adopted.dom.nextSibling;
-      if (stray) throw new Error("gothic hydration: extra root nodes");
+      if (stray) throw new Error("sanguine hydration: extra root nodes");
       current = adopted;
-      root.setAttribute("data-gothic-hydrated", "true");
+      root.setAttribute("data-sanguine-hydrated", "true");
     } catch (error) {
       console.warn(String(error && error.message ? error.message : error));
       root.replaceChildren();
       current = createNode(initialVNode, dispatch);
       root.appendChild(current.dom);
-      root.setAttribute("data-gothic-hydrated", "false");
+      root.setAttribute("data-sanguine-hydrated", "false");
     }
   } else {
     current = createNode(initialVNode, dispatch);
     root.appendChild(current.dom);
-    root.setAttribute("data-gothic-hydrated", "false");
+    root.setAttribute("data-sanguine-hydrated", "false");
   }
 
   return {
@@ -286,7 +286,7 @@ export async function start(moduleUrl, initialText, root) {
       return model;
     },
     get hydrated() {
-      return root.getAttribute("data-gothic-hydrated") === "true";
+      return root.getAttribute("data-sanguine-hydrated") === "true";
     },
     dispose() {
       if (disposed) return;

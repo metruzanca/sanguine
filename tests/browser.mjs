@@ -57,7 +57,7 @@ async function startServer(relative, port) {
 
 async function withPage(url, run) {
   const port = debugPort++;
-  const profile = mkdtempSync(join(tmpdir(), "gothic-chrome-"));
+  const profile = mkdtempSync(join(tmpdir(), "sanguine-chrome-"));
   const chrome = spawn(
     chromePath(),
     [
@@ -115,7 +115,7 @@ async function withPage(url, run) {
     };
 
     await waitFor(
-      async () => (await evaluate("document.getElementById('app')?.getAttribute('data-gothic-hydrated') ?? null")) !== null,
+      async () => (await evaluate("document.getElementById('app')?.getAttribute('data-sanguine-hydrated') ?? null")) !== null,
       `hydration at ${url}`,
     );
     await run(evaluate);
@@ -141,7 +141,7 @@ test("counter persists through a procedure and server rendering", async () => {
     const result = await evaluate(`(async () => {
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const before = document.querySelector('p').textContent;
-      const hydrated = document.getElementById('app').getAttribute('data-gothic-hydrated');
+      const hydrated = document.getElementById('app').getAttribute('data-sanguine-hydrated');
       document.querySelector('[aria-label="increment"]').click();
       const deadline = Date.now() + 3000;
       let serverCount = null;
@@ -164,7 +164,7 @@ test("counter persists through a procedure and server rendering", async () => {
 
   await withPage("http://127.0.0.1:8080/", async (evaluate) => {
     const result = await evaluate(`({
-      hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+      hydrated: document.getElementById('app').getAttribute('data-sanguine-hydrated'),
       count: document.querySelector('p').textContent,
     })`);
     assert.deepEqual(result, { hydrated: "true", count: "1" });
@@ -185,7 +185,7 @@ test("todo stores tasks on the server and hydrates the rendered list", async () 
       deadline = Date.now() + 3000;
       while (Date.now() < deadline && !document.querySelector('.state')?.textContent.includes('done')) await sleep(25);
       return {
-        hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+        hydrated: document.getElementById('app').getAttribute('data-sanguine-hydrated'),
         text: document.querySelector('.items li').textContent,
         empty: !!document.querySelector('.empty'),
         draft: input.value,
@@ -204,7 +204,7 @@ test("todo stores tasks on the server and hydrates the rendered list", async () 
 
   await withPage("http://127.0.0.1:8081/", async (evaluate) => {
     const result = await evaluate(`({
-      hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+      hydrated: document.getElementById('app').getAttribute('data-sanguine-hydrated'),
       text: document.querySelector('.items li').textContent,
     })`);
     assert.equal(result.hydrated, "true");
@@ -225,7 +225,7 @@ test("greet calls a typed blood procedure", async () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       return {
-        hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+        hydrated: document.getElementById('app').getAttribute('data-sanguine-hydrated'),
         reply: document.querySelector('.reply').textContent,
       };
     })()`);
@@ -247,7 +247,7 @@ test("each route loads only its own client entry", async () => {
         await sleep(25);
       }
       return {
-        hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+        hydrated: document.getElementById('app').getAttribute('data-sanguine-hydrated'),
         count: document.querySelector('p').textContent,
         resources: performance.getEntriesByType('resource')
           .map((entry) => entry.name.split('/').pop()),
@@ -259,7 +259,7 @@ test("each route loads only its own client entry", async () => {
     assert.equal(result.wasm, 0);
     assert.equal(result.resources.includes("counter.js"), true);
     assert.equal(result.resources.includes("todo.js"), false);
-    assert.equal(result.resources.includes("gothic-runtime.js"), true);
+    assert.equal(result.resources.includes("sanguine-runtime.js"), true);
   });
 
   await withPage("http://127.0.0.1:8083/tasks", async (evaluate) => {
@@ -272,7 +272,7 @@ test("each route loads only its own client entry", async () => {
       const deadline = Date.now() + 3000;
       while (Date.now() < deadline && !document.querySelector('.items li span')) await sleep(25);
       return {
-        hydrated: document.getElementById('app').getAttribute('data-gothic-hydrated'),
+        hydrated: document.getElementById('app').getAttribute('data-sanguine-hydrated'),
         task: document.querySelector('.items li span').textContent,
         resources: performance.getEntriesByType('resource')
           .map((entry) => entry.name.split('/').pop()),
@@ -282,7 +282,7 @@ test("each route loads only its own client entry", async () => {
     assert.equal(result.task, "split the bundle");
     assert.equal(result.resources.includes("todo.js"), true);
     assert.equal(result.resources.includes("counter.js"), false);
-    assert.equal(result.resources.includes("gothic-runtime.js"), true);
+    assert.equal(result.resources.includes("sanguine-runtime.js"), true);
   });
 });
 

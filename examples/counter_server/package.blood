@@ -4,7 +4,7 @@ Package {
     entry: "counter_server.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "gothic", source: .Path { path: "../.." }, allow_ffi: true }
+        Dep { name: "sanguine", source: .Path { path: "../.." }, allow_ffi: true }
         Dep { name: "counter", source: .Path { path: "../counter" }, allow_ffi: true }
     ]
 }

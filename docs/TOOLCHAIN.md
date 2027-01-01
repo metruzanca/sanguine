@@ -1,6 +1,6 @@
 # Toolchain and compiler decisions
 
-Gothic has no compiler of its own. It uses two Blood compilers for two jobs,
+Sanguine has no compiler of its own. It uses two Blood compilers for two jobs,
 because the JavaScript backend is newer than the native backend in the fork.
 
 ## The two compilers
@@ -14,7 +14,7 @@ Why this split:
 
 - Upstream Blood 0.0.25 has no JavaScript target. The fork has `--emit js`,
   including ESM modules per namespace, source maps and `.d.ts` output.
-- The fork's `pkg/react` package is optional. Gothic does not use it.
+- The fork's `pkg/react` package is optional. Sanguine does not use it.
 - The fork's native backend currently rejects the generic view API with
   `generic_in_concrete`, so server binaries must use Blood 0.0.25.
 - Both compilers check the same page code. `mise run check` and `mise run test`
@@ -62,12 +62,12 @@ blood-runtime output to change.
 
 - `compile_client <package>.app <out-dir>` builds one page module graph with the
   fork. Examples: `counter.app`, `todo.app`, `greet.app`.
-- Each output directory contains the package module, `gothic.js`, `std/`,
+- Each output directory contains the package module, `sanguine.js`, `std/`,
   `blood-runtime.js`, `.d.ts` and `.js.map` files. Serve the whole directory.
   Copying only `<package>.js` breaks its relative imports.
 - Page package module paths follow the output directory:
   `/assets/counter/counter.js`, `/assets/todo/todo.js`.
-- `runtime.js` is copied to each asset root as `gothic-runtime.js` and is shared
+- `runtime.js` is copied to each asset root as `sanguine-runtime.js` and is shared
   by pages. The server document loads it, then calls `start(moduleUrl,
   stateText, root)`.
 - Server binaries build with Blood 0.0.25 from packages whose entry is
@@ -91,14 +91,14 @@ The fork emits these shapes, and the runtime depends on them:
   Runtime-facing fields in `Effect`, `Cmds`, `View` and `Attr` are deliberately
   single words (`name`, `args`, `ok`, `fail`, `effects`, `tag`, `key`, `attrs`,
   `children`, `msg`, `map`) so no name mapping is needed.
-- Generated page entry functions are normal exported functions. Gothic page
-  packages export `app() -> gothic.App<Model, Msg>`, and the JS runtime calls
+- Generated page entry functions are normal exported functions. Sanguine page
+  packages export `app() -> sanguine.App<Model, Msg>`, and the JS runtime calls
   `module.app()`. They do not export `main`, which would conflict with native
   server entries in the same package.
-- Function pointers are emitted as JavaScript functions. Gothic uses them for
+- Function pointers are emitted as JavaScript functions. Sanguine uses them for
   input maps and RPC result decoders. Blood cannot store capturing closures in
   values, so these callbacks are non-capturing top-level Blood functions.
-- `gothic.App.update` has type
+- `sanguine.App.update` has type
   `fn(mut Model, move Msg, mut Cmds<Msg>) -> ()`. The `move` parameter convention
   must match `update(mut m: Model, move msg: Msg, mut cmds: Cmds<Msg>)`.
 - Never let the runtime decode application state directly with `JSON.parse`.
@@ -107,18 +107,18 @@ The fork emits these shapes, and the runtime depends on them:
   `std.json.decode<Model>(text) ?? fallback`, and RPC `ok`/`fail` callbacks
   decode their JSON text in Blood. This keeps field mapping inside generated
   codecs.
-- `gothic.Cmds.effects` is public. The runtime creates `{ effects: [] }`, passes
+- `sanguine.Cmds.effects` is public. The runtime creates `{ effects: [] }`, passes
   it as the third argument to `update`, then drains the pushed `Effect` values.
 - Source maps and `.d.ts` files are emitted next to modules. The server serves
   `.map` as JSON.
 
 ## Decisions made in this experiment
 
-- **No Gothic compiler.** Delete syntax, ownership and codegen work from Gothic;
-  use the fork's checked Blood to JS pipeline and keep Gothic to a Blood API,
+- **No Sanguine compiler.** Delete syntax, ownership and codegen work from Sanguine;
+  use the fork's checked Blood to JS pipeline and keep Sanguine to a Blood API,
   browser runtime, and native server integration.
-- **TEA shape mirrors `ui`, not imports it.** `gothic.Effect<Msg>` and
-  `gothic.Cmds<Msg>` copy the naming and sink pattern of the native `ui`
+- **TEA shape mirrors `ui`, not imports it.** `sanguine.Effect<Msg>` and
+  `sanguine.Cmds<Msg>` copy the naming and sink pattern of the native `ui`
   package, with web variants `Send`, `After` and `Call`. The native enum carries
   window focus and animation effects that have no browser meaning.
 - **Update mutates state and pushes effects.** `update` returns `()`, like

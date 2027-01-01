@@ -58,7 +58,7 @@ fn on_failure(_body: str) -> Msg {
     Msg.Failed
 }
 
-pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
+pub fn update(mut m: Model, move msg: Msg, mut cmds: sanguine.Cmds<Msg>) {
     match msg {
         .Draft { value } => m.draft = value
         .Add => {
@@ -78,51 +78,51 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
     }
 }
 
-pub fn draw(m: Model) -> gothic.View<Msg> {
-    let children: Vec<gothic.View<Msg>> = [
-        gothic.el("h1", [], [gothic.text("Gothic tasks")]),
-        gothic.el(
+pub fn draw(m: Model) -> sanguine.View<Msg> {
+    let children: Vec<sanguine.View<Msg>> = [
+        sanguine.el("h1", [], [sanguine.text("Sanguine tasks")]),
+        sanguine.el(
             "div",
-            [gothic.class("composer")],
+            [sanguine.class("composer")],
             [
-                gothic.el("input", [
-                    gothic.attr("placeholder", "What needs doing?"),
-                    gothic.attr("value", m.draft),
-                    gothic.on_input(on_draft),
+                sanguine.el("input", [
+                    sanguine.attr("placeholder", "What needs doing?"),
+                    sanguine.attr("value", m.draft),
+                    sanguine.on_input(on_draft),
                 ], []),
-                gothic.el("button", [gothic.on_click(Msg.Add)], [gothic.text("Add")]),
+                sanguine.el("button", [sanguine.on_click(Msg.Add)], [sanguine.text("Add")]),
             ],
         ),
     ]
     if m.items.len() == 0 {
-        children.push(gothic.el("p", [gothic.class("empty")], [gothic.text("Nothing yet.")]))
+        children.push(sanguine.el("p", [sanguine.class("empty")], [sanguine.text("Nothing yet.")]))
     }
-    let rows: Vec<gothic.View<Msg>> = []
+    let rows: Vec<sanguine.View<Msg>> = []
     let i: u64 = 0
     for item in m.items {
         let state = if item.done { " done" } else { " open" }
-        rows.push(gothic.el(
+        rows.push(sanguine.el(
             "li",
             [],
             [
-                gothic.el("span", [], [gothic.text(item.text)]),
-                gothic.el("span", [gothic.class("state")], [gothic.text(state)]),
-                gothic.el("button", [gothic.on_click(Msg.Toggle { index: i })], [gothic.text("toggle")]),
+                sanguine.el("span", [], [sanguine.text(item.text)]),
+                sanguine.el("span", [sanguine.class("state")], [sanguine.text(state)]),
+                sanguine.el("button", [sanguine.on_click(Msg.Toggle { index: i })], [sanguine.text("toggle")]),
             ],
         ))
         i += 1
     }
-    children.push(gothic.el("ul", [gothic.class("items")], rows))
-    gothic.el("main", [gothic.class("todo")], children)
+    children.push(sanguine.el("ul", [sanguine.class("items")], rows))
+    sanguine.el("main", [sanguine.class("todo")], children)
 }
 
-pub fn app() -> gothic.App<Model, Msg> {
-    gothic.App { init: init, draw: draw, update: update }
+pub fn app() -> sanguine.App<Model, Msg> {
+    sanguine.App { init: init, draw: draw, update: update }
 }
 
 test "a draft updates the model" {
     let m = init("{\"draft\":\"\",\"items\":[]}")
-    let cmds = gothic.Cmds.new<Msg>()
+    let cmds = sanguine.Cmds.new<Msg>()
     update(mut m, Msg.Draft { value: "write compiler".clone() }, mut cmds)
     assert m.draft == "write compiler"
 }

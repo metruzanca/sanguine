@@ -4,7 +4,7 @@ Package {
     entry: "site.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "gothic", source: .Path { path: "../.." }, allow_ffi: true }
+        Dep { name: "sanguine", source: .Path { path: "../.." }, allow_ffi: true }
         Dep { name: "counter", source: .Path { path: "../counter" }, allow_ffi: true }
         Dep { name: "todo", source: .Path { path: "../todo" }, allow_ffi: true }
     ]

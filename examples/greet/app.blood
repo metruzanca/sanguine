@@ -41,11 +41,11 @@ fn on_greeted(body: str) -> Msg {
 }
 
 fn on_failure(body: str) -> Msg {
-    let error = std.json.decode<gothic.RpcError>(body) ?? gothic.RpcError { status: 0, message: "request failed".clone() }
+    let error = std.json.decode<sanguine.RpcError>(body) ?? sanguine.RpcError { status: 0, message: "request failed".clone() }
     Msg.Failed { message: error.message }
 }
 
-pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
+pub fn update(mut m: Model, move msg: Msg, mut cmds: sanguine.Cmds<Msg>) {
     match msg {
         .Draft { value } => m.draft = value
         .Send => {
@@ -57,36 +57,36 @@ pub fn update(mut m: Model, move msg: Msg, mut cmds: gothic.Cmds<Msg>) {
     }
 }
 
-pub fn draw(m: Model) -> gothic.View<Msg> {
-    gothic.el(
+pub fn draw(m: Model) -> sanguine.View<Msg> {
+    sanguine.el(
         "main",
-        [gothic.class("greet")],
+        [sanguine.class("greet")],
         [
-            gothic.el("h1", [], [gothic.text("A Blood procedure")]),
-            gothic.el(
+            sanguine.el("h1", [], [sanguine.text("A Blood procedure")]),
+            sanguine.el(
                 "div",
-                [gothic.class("composer")],
+                [sanguine.class("composer")],
                 [
-                    gothic.el("input", [
-                        gothic.attr("placeholder", "Name"),
-                        gothic.attr("value", m.draft),
-                        gothic.on_input(on_draft),
+                    sanguine.el("input", [
+                        sanguine.attr("placeholder", "Name"),
+                        sanguine.attr("value", m.draft),
+                        sanguine.on_input(on_draft),
                     ], []),
-                    gothic.el("button", [gothic.on_click(Msg.Send)], [gothic.text("Greet")]),
+                    sanguine.el("button", [sanguine.on_click(Msg.Send)], [sanguine.text("Greet")]),
                 ],
             ),
-            gothic.el("p", [gothic.class("reply")], [gothic.text(m.reply)]),
+            sanguine.el("p", [sanguine.class("reply")], [sanguine.text(m.reply)]),
         ],
     )
 }
 
-pub fn app() -> gothic.App<Model, Msg> {
-    gothic.App { init: init, draw: draw, update: update }
+pub fn app() -> sanguine.App<Model, Msg> {
+    sanguine.App { init: init, draw: draw, update: update }
 }
 
 test "a draft updates the model" {
     let m = init("{}")
-    let cmds = gothic.Cmds.new<Msg>()
+    let cmds = sanguine.Cmds.new<Msg>()
     update(mut m, Msg.Draft { value: "Ada".clone() }, mut cmds)
     assert m.draft == "Ada"
 }

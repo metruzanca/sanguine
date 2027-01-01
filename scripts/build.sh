@@ -22,7 +22,7 @@ compile_client() {
 }
 
 # Each page package compiles to one ES module graph. The graph contains the
-# Blood runtime and gothic library modules it imports.
+# Blood runtime and sanguine library modules it imports.
 compile_client counter.app examples/counter/dist/counter
 compile_client todo.app examples/todo/dist/todo
 compile_client greet.app examples/greet/dist/greet
@@ -30,7 +30,7 @@ compile_client counter.app examples/site/dist/counter
 compile_client todo.app examples/site/dist/todo
 
 for dir in examples/counter/dist examples/todo/dist examples/greet/dist examples/site/dist; do
-    cp runtime.js "$dir/gothic-runtime.js"
+    cp runtime.js "$dir/sanguine-runtime.js"
 done
 
 # The fork's native backend cannot build this generic view API yet, so server
@@ -40,4 +40,4 @@ done
 "$BLOOD_NATIVE" build greet.main -o bin/greet-server
 "$BLOOD_NATIVE" build site.main -o bin/site-server
 
-echo "built client modules, gothic runtime, and server binaries"
+echo "built client modules, sanguine runtime, and server binaries"

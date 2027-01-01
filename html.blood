@@ -1,4 +1,4 @@
-namespace gothic
+namespace sanguine
 
 /// A view tree node. The native server renders it to HTML and the browser
 /// runtime hydrates and reconciles the same shape.
@@ -83,7 +83,7 @@ fn render_view<Msg>(view: View<Msg>, mut out: str) {
         .Element { tag, key, attrs, children } => {
             out.push("<${tag}")
             if key.len() > 0 {
-                out.push(" data-gothic-key=\"${escape_html(key)}\"")
+                out.push(" data-sanguine-key=\"${escape_html(key)}\"")
             }
             render_attrs(attrs, mut out)
             out.push(">")
@@ -107,6 +107,6 @@ pub fn render<Msg>(view: View<Msg>) -> str {
 enum TestMsg { N }
 
 test "renders escaped html" {
-    let view: View<TestMsg> = gothic.el("p", [gothic.attr("class", "note")], [gothic.text("a < b")])
+    let view: View<TestMsg> = sanguine.el("p", [sanguine.attr("class", "note")], [sanguine.text("a < b")])
     assert render(view) == "<p class=\"note\">a &lt; b</p>"
 }
